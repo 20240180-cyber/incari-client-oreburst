@@ -93,7 +93,10 @@ public final class Events {
      */
     public static final Channel<KillListener> KILL = new Channel<>(15, "kill");
 
-    static final int COUNT = 16;
+        /** When the player left-clicks a block. */
+    public static final Channel<BlockClickListener> BLOCK_CLICK = new Channel<>(16, "block-click");
+
+    static final int COUNT = 17;
 
     private Events() {}
 }
