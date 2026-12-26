@@ -1,5 +1,5 @@
 package incari.client.modules;
-
+import incari.features.oreburst.OreBurst;
 import incari.features.armorpotionview.ArmorPotionView;
 import incari.features.blockoutline.BlockOutline;
 import incari.features.clearchat.ClearChat;
@@ -49,6 +49,7 @@ final class Features {
     static List<Module> all() {
         return List.of(
                 new ToggleSprint(),
+            new OreBurst(),
                 new Keystrokes(),
                 new Cps(),
                 new FpsDisplay(),
