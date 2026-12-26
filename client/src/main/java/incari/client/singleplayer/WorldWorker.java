@@ -177,8 +177,13 @@ public final class WorldWorker {
         LevelLoadListener progress =
                 LevelLoadListener.compose(new ProgressToPage(), LoggingLevelLoadListener.forSingleplayer());
         GameProfile owner = new GameProfile(start.hostId(), start.hostName());
+        // Offline: the online discovery service fetches from Mojang the moment it's made, and the
+        // browser build never calls Mojang's services (OnlineServices).
         Services services = Services.create(
-                MinecraftServicesDiscoveryService.create(Proxy.NO_PROXY, false), gameDirectory.toFile());
+                MinecraftServicesDiscoveryService.createOffline(
+                        Proxy.NO_PROXY,
+                        net.minecraft.SharedConstants.getCurrentVersion().id()),
+                gameDirectory.toFile());
         return MinecraftServer.spin(thread -> new WorkerServer(
                 thread,
                 access,
@@ -290,6 +295,13 @@ public final class WorldWorker {
                 case WorldMessages.PAUSED -> {
                     if (running != null) {
                         running.setClientPaused(message.bytes().length > 0 && message.bytes()[0] != 0);
+                    }
+                }
+                case WorldMessages.SAVE -> {
+                    if (running != null) {
+                        // As the integrated server does when the game pauses; the files go to the
+                        // storage worker straight from here (ADR 0041), so the page needn't run.
+                        running.execute(() -> running.saveEverything(true, false, false));
                     }
                 }
                 case WorldMessages.DISTANCES -> {

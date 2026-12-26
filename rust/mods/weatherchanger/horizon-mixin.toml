@@ -1,0 +1,36 @@
+# Incari's Weather Changer (features/weatherchanger) for the Rust build (ADR 0068, 0069). Hooks by
+# name where Horizon's catalog has the hook point, by function for the fork's own. Its settings are
+# the client's (rust/mods/incari): the module menu shows them.
+[mod]
+id = "incari_weatherchanger"
+version = "0.1.0"
+priority = 100
+
+[[module]]
+id = "runtime"
+file = "crates/horizon-client/src/game.rs"
+name = "incari_weatherchanger"
+source = "runtime.rs"
+
+[[injection]]
+id = "weather"
+# seen_weather is the fork's own hook point, not in Horizon's catalog: targeted by function.
+target = "horizon_client::game::native_hooks::seen_weather::Game<'_>::native_seen_weather"
+kind = "HEAD"
+helper = "weather.rs"
+bindings = [
+  { name = "game", ty = "&crate::game::Game<'_>", value = "self" },
+  { name = "rain", ty = "&mut f32", value = "&mut *rain" },
+  { name = "thunder", ty = "&mut f32", value = "&mut *thunder" },
+]
+
+[[injection]]
+id = "time"
+# seen_day_time is the fork's own hook point, not in Horizon's catalog: targeted by function.
+target = "horizon_client::game::native_hooks::seen_day_time::Game<'_>::native_seen_day_time"
+kind = "HEAD"
+helper = "time.rs"
+bindings = [
+  { name = "game", ty = "&crate::game::Game<'_>", value = "self" },
+  { name = "day_time", ty = "&mut i64", value = "&mut *day_time" },
+]

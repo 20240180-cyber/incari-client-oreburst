@@ -1,0 +1,24 @@
+# Incari's No Render (features/norender) for the Rust build (ADR 0068, 0069). Hooks by name where
+# Horizon's catalog has the hook point, by function for the fork's own. Its settings are the
+# client's (rust/mods/incari), shown in the module menu.
+[mod]
+id = "incari_norender"
+version = "0.1.0"
+priority = 100
+
+[[module]]
+id = "runtime"
+file = "crates/horizon-client/src/game.rs"
+name = "incari_norender"
+source = "runtime.rs"
+
+[[injection]]
+id = "hide"
+# no_render is the fork's own hook point, not in Horizon's catalog: targeted by function.
+target = "horizon_client::game::native_hooks::no_render::Game<'_>::native_no_render"
+kind = "HEAD"
+helper = "hide.rs"
+bindings = [
+  { name = "game", ty = "&crate::game::Game<'_>", value = "self" },
+  { name = "hide", ty = "&mut crate::game::native_hooks::NativeNoRender", value = "&mut *hide" },
+]

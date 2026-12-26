@@ -1,0 +1,25 @@
+# Incari's Short Items (features/shortitems) for the Rust build (ADR 0068, 0069). Hooks by name
+# where Horizon's catalog has the hook point, by function for the fork's own. Its settings are the
+# client's (rust/mods/incari): the module menu shows them.
+[mod]
+id = "incari_shortitems"
+version = "0.1.0"
+priority = 100
+
+[[module]]
+id = "runtime"
+file = "crates/horizon-client/src/game.rs"
+name = "incari_shortitems"
+source = "runtime.rs"
+
+[[injection]]
+id = "pose"
+# hand_pose is the fork's own hook point, not in Horizon's catalog: targeted by function.
+target = "horizon_client::game::native_hooks::hand_pose::Game<'_>::native_hand_pose"
+kind = "HEAD"
+helper = "pose.rs"
+bindings = [
+  { name = "game", ty = "&crate::game::Game<'_>", value = "self" },
+  { name = "using", ty = "bool", value = "using" },
+  { name = "pose", ty = "&mut glam::Mat4", value = "&mut *pose" },
+]

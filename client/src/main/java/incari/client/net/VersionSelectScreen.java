@@ -1,5 +1,6 @@
 package incari.client.net;
 
+import incari.framework.lang.Lang;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -49,7 +50,7 @@ final class VersionSelectScreen extends Screen {
     record Choice(int protocol, String name, String note) {}
 
     VersionSelectScreen(Screen parent, List<Choice> choices, int initial, IntConsumer onChoose) {
-        super(Component.literal("Server Version"));
+        super(Component.literal("ViaVersion"));
         this.parent = parent;
         this.choices = choices;
         this.picked = initial;
@@ -62,8 +63,8 @@ final class VersionSelectScreen extends Screen {
         header.defaultCellSetting().alignHorizontallyCenter();
         header.addChild(new StringWidget(this.title, this.font));
         EditBox searchBox =
-                header.addChild(new EditBox(this.font, 0, 0, 200, SEARCH_HEIGHT, Component.literal("Search")));
-        searchBox.setHint(Component.literal("Search versions...").withStyle(EditBox.SEARCH_HINT_STYLE));
+                header.addChild(new EditBox(this.font, 0, 0, 200, SEARCH_HEIGHT, Component.literal(Lang.tr("Search"))));
+        searchBox.setHint(Component.literal(Lang.tr("Search versions...")).withStyle(EditBox.SEARCH_HINT_STYLE));
         search = searchBox;
         layout.setHeaderHeight(12 + 9 + 4 + SEARCH_HEIGHT);
 
@@ -178,8 +179,7 @@ final class VersionSelectScreen extends Screen {
             }
 
             @Override
-            public void extractContent(
-                    GuiGraphicsExtractor graphics, int mouseX, int mouseY, boolean hovered, float a) {
+            public void extractContent(GuiGraphicsExtractor graphics, boolean hovered) {
                 int textY = getContentYMiddle() - 4;
                 graphics.text(font, choice.name(), getContentX() + 4, textY, 0xFFFFFFFF);
                 if (!choice.note().isEmpty()) {

@@ -75,12 +75,22 @@ public final class ModuleInput {
     }
 
     /**
-     * Hook ({@code MouseHandler.onButton}, a press over the world).
+    /**
+     * Hook ({@code MouseHandler.onButton}, a press over the world, before the game's keys hear it):
+     * the tool click event, then the click event if no tool took it, with the game's button numbers
+     * (1 left, 2 middle, 3 right) turned into the framework's.
+     *
+     * @return whether a module's tool took the press: the game mustn't act on it
      */
-    public static void click(int button) {
+     */
+    public static boolean click(int button) {
         ModuleSystem system = IncariModules.current();
-        if (system == null) {
-            return;
+        if (system == null
+                || (system.events().count(Events.CLICK) == 0
+                && system.events().count(Events.TOOL_CLICK) == 0
+                && system.events().count(Events.BLOCK_CLICK) == 0)) {
+            return false;
+        }
         }
 
         int framework =
@@ -90,6 +100,9 @@ public final class ModuleInput {
                     case 3 -> ClickListener.RIGHT;
                     default -> button - 1;
                 };
+        if (system.events().fireToolClick(framework)) {
+            return true;
+        }
 
         if (system.events().count(Events.CLICK) > 0) {
             system.events().fireClick(framework);
@@ -112,6 +125,8 @@ public final class ModuleInput {
                 }
             }
         }
+
+        return false;
     }
 
     /**

@@ -7,14 +7,17 @@ game's own `Main`. `tools/webbuild` compiles it with TeaVM into two builds (ADR 
 | --- | --- | --- | --- |
 | Fast (`-Pteavm.fast`) | `build/teavm-fast/` | JSPI | Chrome/Edge 137+, Firefox 153+ |
 | Compatible (default) | `build/teavm/` | TeaVM coroutines: slower, twice the size | anything with WebAssembly GC, Safari too |
+| Rust (experimental) | `build/rust/` | Web Workers (Horizon's own) | WebGPU: Chrome and Edge 113+ ([`rust/`](../rust/README.md), ADR 0068) |
 
 `-Pteavm.fast` also makes `browserCheck`, `screenshotDiff` and `benchmark` use Fast. The page offers
-the builds that are compiled; delete a build's folder to leave it out.
+the builds that are compiled; delete a build's folder to leave it out. Rust isn't a TeaVM build:
+`./incari build --only rust` writes it, and the page opens its own page, `rust/index.html`, with its
+own files and service worker.
 
 ## Tasks
 
 ```sh
-./gradlew :app-web:teavm                   # compile (~10 minutes); -Pteavm.release for an optimized build
+./gradlew :app-web:teavm                   # compile (~30 minutes); -Pteavm.release for an optimized build
 ./gradlew :app-web:serve                   # serve on http://localhost:8080/
 ./gradlew :app-web:browserCheck            # run headless until the game loop ticks
 ./gradlew :app-web:shaders                 # translate shaders only (seconds)
@@ -31,8 +34,9 @@ and serve the page's files directly.
 
 | Option | Effect |
 | --- | --- |
-| `?build=fast` / `compatible` | Pick a build, skipping the loading screen's choice |
+| `?build=fast` / `compatible` / `rust` | Pick a build, skipping the loading screen's choice. Rust's page gets the other options (Horizon reads `?args=`) |
 | `?server=ws://host:port` | Join that server once the game starts |
+| `?via=auto` / `off` / `1.8.9` | Via for that join (ADR 0071); without it, a new entry has Via off |
 | `?name=` | Offline player name; skips Edit Profile |
 | `?world=&seed=` | Create or open a singleplayer world |
 | `?options=<file>` | Start with that options file, fetched from beside the page |
@@ -40,6 +44,9 @@ and serve the page's files directly.
 | `?profile`, `?overlay` | Profiler collecting from the start; its overlay (F9 in game) |
 | `?tier=`, `?particles=` | Force a quality tier |
 | `?sw=off` | No service worker (and unregister it) |
+| `?netwake=timers` | A server message's connection thread waits for TeaVM's timer, which play delays ~35 ms, instead of running as the message comes (ADR 0075) |
+| `?wakeups=channel` / `timers` | The game's threads always wake through a `MessageChannel`; or always on the page's own timers. By default they use the page's timers while visible and a worker's timer while hidden, so a background tab still answers servers (ADR 0072) |
+| `?fchord=on` / `off` | F then a digit as a function key; on by default only on ChromeOS |
 | `?renderer=headless` | Run the game loop without drawing |
 | `?shaders=eager` | Link every WebGL program at start-up |
 | `?multidraw=off`, `?drawcensus`, `?gpucensus` | Compare terrain drawing; count draws |

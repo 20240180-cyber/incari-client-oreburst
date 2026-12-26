@@ -32,10 +32,11 @@ final class BrowserStore {
             params = "source",
             script = "var url = URL.createObjectURL(new Blob([source], {type: 'text/javascript'}));\n"
                     + "var worker = new Worker(url, {name: 'incari-storage'});\n"
-                    + "var store = {worker: worker, calls: {}, next: 1, pending: 0, problems: []};\n"
+                    + "var store = {worker: worker, calls: {}, next: 1, pending: 0, problems: [], failed: []};\n"
                     + "worker.onmessage = function(e) { var m = e.data;\n"
                     + "  if (m.type === 'applied') { store.pending--;"
-                    + "    if (m.error) store.problems.push('saving failed: ' + m.error); return; }\n"
+                    + "    store.lastOk = !m.error; if (m.error) store.problems.push('saving failed: ' + m.error);"
+                    + "    if (m.failed) for (var i = 0; i < m.failed.length; i++) store.failed.push(m.failed[i]); return; }\n"
                     + "  var call = store.calls[m.id]; if (call) { delete store.calls[m.id]; call(m); } };\n"
                     + "worker.onerror = function(e) { store.problems.push('storage worker: ' + (e.message || e)); };\n"
                     + "store.call = function(message, callback) { message.id = store.next++;"
@@ -63,10 +64,11 @@ final class BrowserStore {
      */
     @JSBody(
             script = "var port = self.__incariStorage; if (!port) return null;"
-                    + "var store = {worker: port, calls: {}, next: 1, pending: 0, problems: []};"
+                    + "var store = {worker: port, calls: {}, next: 1, pending: 0, problems: [], failed: []};"
                     + "port.onmessage = function(e) { var m = e.data;"
                     + "  if (m.type === 'applied') { store.pending--;"
-                    + "    if (m.error) store.problems.push('saving failed: ' + m.error); return; }"
+                    + "    store.lastOk = !m.error; if (m.error) store.problems.push('saving failed: ' + m.error);"
+                    + "    if (m.failed) for (var i = 0; i < m.failed.length; i++) store.failed.push(m.failed[i]); return; }"
                     + "  var call = store.calls[m.id]; if (call) { delete store.calls[m.id]; call(m); } };"
                     + "store.call = function(message, callback) { message.id = store.next++;"
                     + "  store.calls[message.id] = callback; port.postMessage(message); };"
@@ -84,14 +86,16 @@ final class BrowserStore {
 
     private static void open(JSObject store, String root, String lock, AsyncCallback<JSObject> callback) {
         JSObject message = request("open", "root", root, "lock", lock);
-        setInPlace(message, InPlaceFiles.WITHIN);
+        setInPlace(message, InPlaceFiles.WITHIN, InPlaceFiles.CACHE, InPlaceFiles.REPLAYS, InPlaceFiles.REPLAY);
         call(store, message, callback::complete);
     }
 
+    /** {@link InPlaceFiles}'s rules, as the worker reads them. */
     @JSBody(
-            params = {"message", "within"},
-            script = "message.inPlace = {within: within, suffixes: ['.mca', '.mcc']};")
-    private static native void setInPlace(JSObject message, String within);
+            params = {"message", "within", "cache", "replays", "replay"},
+            script = "message.inPlace = [{within: within, suffixes: ['.mca', '.mcc']},"
+                    + " {within: cache, suffixes: ['.bin']}, {within: replays, suffixes: [replay]}];")
+    private static native void setInPlace(JSObject message, String within, String cache, String replays, String replay);
 
     @JSBody(
             params = {"reply", "index"},
@@ -112,6 +116,25 @@ final class BrowserStore {
     private static void read(JSObject store, String path, AsyncCallback<@Nullable ArrayBuffer> callback) {
         call(store, request("read", "path", path, "path", path), reply -> callback.complete(dataOrNull(reply)));
     }
+
+    /**
+     * {@code length} bytes of a stored file from {@code at} (fewer at its end), or null if it isn't
+     * stored; suspends until read. Only those bytes are read.
+     */
+    @Async
+    static native @Nullable ArrayBuffer readRange(JSObject store, String path, int at, int length);
+
+    private static void readRange(
+            JSObject store, String path, int at, int length, AsyncCallback<@Nullable ArrayBuffer> callback) {
+        JSObject message = request("read", "path", path, "path", path);
+        setRange(message, at, length);
+        call(store, message, reply -> callback.complete(dataOrNull(reply)));
+    }
+
+    @JSBody(
+            params = {"message", "at", "length"},
+            script = "message.at = at; message.length = length;")
+    private static native void setRange(JSObject message, int at, int length);
 
     @JSBody(params = "reply", script = "return reply.data || null;")
     private static native @Nullable ArrayBuffer dataOrNull(JSObject reply);
@@ -209,6 +232,17 @@ final class BrowserStore {
     /** The oldest problem the worker reported and nobody has read yet, or null. */
     @JSBody(params = "store", script = "return store.problems.length ? String(store.problems.shift()) : null;")
     static native @Nullable String takeProblem(JSObject store);
+
+    /**
+     * The oldest path whose change the worker couldn't store and nobody has read yet, or null. The
+     * file system sends it again whole ({@code WebFileSystem#flush}).
+     */
+    @JSBody(params = "store", script = "return store.failed.length ? String(store.failed.shift()) : null;")
+    static native @Nullable String takeFailedPath(JSObject store);
+
+    /** Whether the last batch the worker answered for was stored whole (true before any answer). */
+    @JSBody(params = "store", script = "return store.lastOk !== false;")
+    static native boolean lastBatchStored(JSObject store);
 
     // --- The client jar ---------------------------------------------------------------------
 

@@ -85,3 +85,23 @@ when you make a decision someone would otherwise have to rediscover.
 | [0064](0064-teavm-0-16.md) | TeaVM 0.16.0 |
 | [0065](0065-wispcraft.md) | Wispcraft: Java servers through a Wisp proxy |
 | [0066](0066-schematics-clean-room.md) | Schematics, written clean-room |
+| [0067](0067-custom-sky.md) | Custom Sky: resource packs' OptiFine skies |
+| [0068](0068-rust-build.md) | An experimental Rust build on Horizon |
+| [0069](0069-incari-client-on-horizon.md) | Incari Client itself on Horizon |
+| [0070](0070-microsoft-sign-in.md) | Microsoft sign-in for online-mode servers |
+| [0071](0071-via-off-by-default.md) | Via is off unless the player turns it on |
+| [0072](0072-hidden-page-wakeups.md) | A hidden page keeps time in a worker, so servers don't time it out |
+| [0073](0073-combat-prediction-not-automation.md) | Combat modules predict; they never play for the player |
+| [0074](0074-no-mojang-services-in-the-browser.md) | The browser build never calls Mojang's services on its own |
+| [0075](0075-network-latency-in-the-browser.md) | Server messages reach the game within a frame in the browser |
+| [0076](0076-motion-blur-incaris-own-shader.md) | Motion Blur, Incari's first shader of its own |
+| [0077](0077-teavm-0-17.md) | TeaVM 0.17.0 |
+| [0078](0078-replay.md) | Replay: worlds recorded as the client heard them, watched from a free camera |
+| [0079](0079-incari-in-the-players-language.md) | Incari in the player's language: English keys, the game's language picks |
+| [0080](0080-replay-on-demand.md) | Replay records on demand (F7), keeps to a storage limit, and stays out of memory |
+| [0081](0081-webgl2-subpasses-and-dynamic-pipelines.md) | WebGL2 draws 26.4's subpasses one framebuffer at a time |
+| [0082](0082-shift-drag.md) | Shift Drag: Shift and a held left button quick-move every slot swept |
+| [0083](0083-26-4-start-up-pass.md) | 26.4's start-up pass: shapes compared by their boxes, walls shared, the font read in blocks |
+| [0084](0084-26-4-play-pass.md) | 26.4's play pass: packets paced, chunk changes batched, world text replayed |
+| [0085](0085-fly-through-gc-pauses.md) | What the fly-through's GC pauses are: epilogues, the memory reducer, promotion |
+| [0086](0086-chunk-memory-reused.md) | Chunks' memory used again: sections, light arrays, one threading detector |

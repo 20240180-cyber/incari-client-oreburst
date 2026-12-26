@@ -3,9 +3,11 @@ package incari.client.net;
 import com.mojang.logging.LogUtils;
 import incari.client.ui.EditedScreen;
 import incari.client.ui.Theme;
+import incari.framework.lang.Lang;
 import incari.net.WebSocketUrl;
 import incari.net.wisp.WispAddress;
 import java.net.InetSocketAddress;
+import java.nio.file.Path;
 import java.util.Optional;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.AbstractWidget;
@@ -145,6 +147,8 @@ public final class WispServers {
                     Minecraft minecraft = Minecraft.getInstance();
                     Screen editScreen = minecraft.gui.screen();
                     if (editScreen != null) {
+                        // Coming back lays the edit screen out again from the entry: what was typed goes in it first.
+                        TypedServerFields.keep(editScreen, server);
                         minecraft.gui.setScreen(
                                 screen(editScreen, server, () -> pressed.setMessage(label(server.incariWisp))));
                     }
@@ -153,16 +157,33 @@ public final class WispServers {
                 .build();
     }
 
-    /** The screen that sets {@code server}'s choice, then runs {@code onDone} and goes back to {@code parent}. */
+    /**
+     * The screen that sets {@code server}'s choice, then runs {@code onDone} and goes back to {@code parent}.
+     * The proxy entered is saved at once ({@link SavedWispProxy}), and a server not yet set up starts
+     * from the last one.
+     */
     public static Screen screen(Screen parent, ServerData server, Runnable onDone) {
-        return new WispScreen(parent, server.incariWisp, choice -> {
+        Path folder = Minecraft.getInstance().gameDirectory.toPath().resolve("incari");
+        WispChoice initial = SavedWispProxy.initial(server.incariWisp, SavedWispProxy.load(folder));
+        return new WispScreen(parent, initial, choice -> {
             server.incariWisp = choice;
+            SavedWispProxy.save(folder, choice.proxy());
             onDone.run();
         });
     }
 
+    /**
+     * The proxy Microsoft sign-in goes through in a browser (ADR 0070): the one the player last
+     * entered, or Wispcraft's default. It carries only TLS, so it can't read the sign-in.
+     */
+    public static WebSocketUrl signInProxy() {
+        Path folder = Minecraft.getInstance().gameDirectory.toPath().resolve("incari");
+        WebSocketUrl saved = WebSocketUrl.tryParse(SavedWispProxy.load(folder));
+        return saved != null ? saved : WebSocketUrl.parse(WispChoice.DEFAULT_PROXY);
+    }
+
     // Literal English until Incari has its own language files.
     private static Component label(WispChoice choice) {
-        return Component.literal("Wispcraft: " + (choice.on() ? "On" : "Off"));
+        return Component.literal(choice.on() ? Lang.tr("Wispcraft: On") : Lang.tr("Wispcraft: Off"));
     }
 }

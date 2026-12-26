@@ -1,0 +1,24 @@
+# Incari's Hit Color (features/hitcolor) for the Rust build (ADR 0068, 0069). Hooks by name where
+# Horizon's catalog has the hook point, by function for the fork's own. Its settings are the
+# client's (rust/mods/incari), shown in the module menu.
+[mod]
+id = "incari_hitcolor"
+version = "0.1.0"
+priority = 100
+
+[[module]]
+id = "runtime"
+file = "crates/horizon-client/src/game.rs"
+name = "incari_hitcolor"
+source = "runtime.rs"
+
+[[injection]]
+id = "color"
+# hit_color is the fork's own hook point, not in Horizon's catalog: targeted by function.
+target = "horizon_client::game::native_hooks::hit_color::Game<'_>::native_hit_color"
+kind = "HEAD"
+helper = "color.rs"
+bindings = [
+  { name = "game", ty = "&crate::game::Game<'_>", value = "self" },
+  { name = "color", ty = "&mut [f32; 4]", value = "&mut *color" },
+]

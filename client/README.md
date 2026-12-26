@@ -16,21 +16,24 @@ patches call. It's one compilation because the calls go both ways (ARCHITECTURE.
 
 | Package | What it holds |
 | --- | --- |
-| `platform` | Hooks the patches call into the installed platform: window, input, lifecycle, graphics backends |
-| `net` | Joining servers: WebSocket addresses (ADR 0009), each join's pipeline and the server's version (`ServerConnections`, `VersionRetry`, `JoinFailures`; ADR 0017, 0018), the packet handoff (ADR 0033), featured servers (ADR 0062) |
-| `eagler`, `skins` | Eagler servers' extras: passwords, cookies, redirects, voice chat (ADR 0019), Eagler skins (ADR 0016) |
+| `platform` | Hooks the patches call into the installed platform: window, input, lifecycle, graphics backends; `OnlineServices` turns Realms and Mojang's services off (ADR 0074); `PlatformNotices` shows the platform's notices (saves not kept) and, once, the browser's Ctrl+W hint |
+| `net` | Joining servers: WebSocket addresses (ADR 0009), each join's pipeline and the server's version (`ServerConnections`, `VersionRetry`, `JoinFailures`; Via off unless turned on per server, on the edit-server screen or Direct Connect (`DirectJoinVia`), with `ViaHint` on a refusal (not for featured servers) and "Needs Via" in the list for an Eagler server known to run another version; ADR 0017, 0018, 0071), the packet handoff (ADR 0033), featured servers (ADR 0062), Reconnect and Auto Reconnect on the disconnection screen (`Reconnect`), and Connection Details there (`ConnectionDetailsScreen`, from `ConnectionReport`) |
+| `eagler`, `skins` | Eagler servers' extras: passwords, cookies, redirects, voice chat (ADR 0019), Eagler skins (ADR 0016); `SkinDownloads` fetches profiles' skins, capes and custom heads through the platform; `ProfileTextures` reads them with Mojang's services off (ADR 0074) |
 | `relay` | Worlds shared through Eagler relays, joined and hosted (ADR 0019, 0062) |
 | `legacy` | Playing older servers as their clients did, 1.8 above all (ADR 0020) |
-| `singleplayer` | Singleplayer's server in a Web Worker (ADR 0039 to 0043) |
-| `audio`, `resources` | Sounds through the platform's decoder (ADR 0013); resources fetched from the asset index (ADR 0037) |
-| `render`, `gui`, `particle`, `world` | Performance work in the game's own paths (ADR 0022 to 0034) |
-| `memory`, `datafix`, `startup`, `tier` | The memory diet (ADR 0025), start-up (ADR 0026), the device's quality tier |
+| `singleplayer` | Singleplayer's server in a Web Worker (ADR 0039 to 0043); it saves when the page is hidden or closed (`SAVE`, posted by the page itself) |
+| `audio`, `resources` | Sounds through the platform's decoder (ADR 0013); resources fetched from the asset index (ADR 0037); `PackDownloads` fetches servers' resource packs in a page (hosts must allow CORS) |
+| `render`, `gui`, `particle`, `world` | Performance work in the game's own paths (ADR 0022 to 0034, 0083, 0084); in `world`, the browser's world generation changes (ADR 0041 to 0043), each off by default and turned on by the page, with `?<option>=game` to compare (26.4: `surfacebuffers`, `biomescratch`, `carverbiomes`, `upscales`) |
+| `render.terrain`, `render.mesher` | Terrain in 26.4's format (ADR 0023, 0030): the frame's indirect draw list from each section's kept draws, no objects per section (`TerrainDrawLists`, checked against the game's by `DrawListBuilderTest`); terrain pipelines from a table (`TerrainPipelines`); model quads looked up by identity as sections are built (`SectionQuadIndex`). Incari's mesher writes the face format (`smokeMesher` checks it against the game's compiler; `Meshing.MESHES_GAME_FORMAT`) |
+| `memory`, `datafix`, `startup`, `tier` | The memory diet (ADR 0025) and chunks' memory used again (ADR 0086), start-up (ADR 0026), the device's quality tier |
 | `profiler` | The F9 profiler overlay (ADR 0021) |
 | `modules` | The game's side of the module framework (ADR 0046): events, keybinds, the HUD, the module menu |
 | `ui`, `look` | Incari's UI kit, screen edits and skins (ADR 0047), and the Frost look (ADR 0048) |
 | `online`, `cosmetics` | Account and chat screens (ADR 0058, 0059); cosmetics, the Wardrobe and emotes (ADR 0061) |
+| `replay` | Replays (ADR 0078): the packet tap and recorder, playing a file as a connection (`ReplayLink`), the camera on its path (`ReplayCamera`), the replay list, timeline and player screens |
 | `settings`, `recorder`, `credits`, `profile` | Incari Settings and the screen recorder (ADR 0062), the credits, Edit Profile (ADR 0029) |
-| `IncariKeys`, `IncariTicks`, `TickPacing` | Incari's key mappings, its once-a-tick work, catch-up ticks paced (ADR 0032) |
+| `account` | Microsoft sign-in (ADR 0070): the saved account, its screen, the handshake's session join, chat keys |
+| `IncariKeys`, `IncariTicks`, `TickPacing`, `PacketPacing` | Incari's key mappings, its once-a-tick work, catch-up ticks paced (ADR 0032), a frame's share of packets (ADR 0084) |
 
 ## Invariants
 
@@ -42,7 +45,7 @@ patches call. It's one compilation because the calls go both ways (ARCHITECTURE.
 - **Screens fit the smallest GUI the game allows, 320x240**, in Incari's font and the pixel font:
   widgets trim their own text (`Ui.fit`), list rows narrow with the screen. `smokeLayout` checks.
 - **The build needs `./incari setup` first**; it fails with that hint otherwise.
-- **Output matches the jar**: every class Mojang ships is compiled from source (11,383 for 26.3).
+- **Output matches the jar**: every class Mojang ships is compiled from source (11,760 for 26.4).
 
 ## How to test
 

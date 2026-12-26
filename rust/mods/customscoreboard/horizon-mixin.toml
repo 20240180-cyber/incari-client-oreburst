@@ -1,0 +1,40 @@
+# Incari's Custom Scoreboard (features/customscoreboard) for the Rust build (ADR 0068, 0069). Hooks
+# by name where Horizon's catalog has the hook point, by function for the fork's own. Its settings
+# and HUD element are the client's (rust/mods/incari): the module menu shows them and the HUD editor
+# places it.
+[mod]
+id = "incari_customscoreboard"
+version = "0.1.0"
+priority = 100
+
+[[module]]
+id = "runtime"
+file = "crates/horizon-client/src/game.rs"
+name = "incari_customscoreboard"
+source = "runtime.rs"
+
+[[injection]]
+id = "place"
+# sidebar_place is the fork's own hook point, not in Horizon's catalog: targeted by function.
+target = "horizon_client::game::native_hooks::sidebar_place::Game<'_>::native_sidebar_place"
+kind = "HEAD"
+helper = "place.rs"
+bindings = [
+  { name = "game", ty = "&crate::game::Game<'_>", value = "self" },
+  { name = "screen", ty = "[f32; 2]", value = "screen" },
+  { name = "bounds", ty = "[f32; 4]", value = "bounds" },
+  { name = "offset", ty = "&mut [f32; 2]", value = "&mut *offset" },
+  { name = "scale", ty = "&mut f32", value = "&mut *scale" },
+]
+
+[[injection]]
+id = "hud"
+hook = "render_gui_post"
+hook_version = 1
+kind = "HEAD"
+helper = "hud.rs"
+bindings = [
+  { name = "game", ty = "&crate::game::Game<'_>", value = "self" },
+  { name = "batch", ty = "&mut horizon_client::hud::HudBatch", value = "&mut *draw" },
+  { name = "corners", ty = "&mut horizon_client::extras_hud::Corners", value = "&mut *corners" },
+]

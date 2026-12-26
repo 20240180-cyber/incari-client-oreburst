@@ -1,37 +1,21 @@
 package incari.features.schematics;
 
 import incari.framework.game.Mirror;
+import incari.framework.game.PlayerView;
 import incari.framework.hud.Anchor;
 import incari.framework.hud.HudCanvas;
-import incari.framework.hud.HudElement;
-import incari.framework.hud.TextElement;
 import incari.framework.hud.Tone;
-import java.util.ArrayList;
-import java.util.List;
+import incari.framework.lang.Lang;
+import org.jspecify.annotations.Nullable;
 
-/**
- * The loaded schematic, how far it's built and how it's placed, in a few lines. The lines are made
- * again only when something they say changed ({@link #changed}), not each frame.
- */
-final class StatusPanel extends HudElement {
-
-    /** The widest a line may be before it's cut short. */
-    static final int MAX_WIDTH = 170;
+/** The loaded schematic, how far it's built and how it's placed, in a few lines. */
+final class StatusPanel extends LinePanel {
 
     private final SchematicsModule module;
-    private final List<String> lines = new ArrayList<>();
-    private final List<Tone> tones = new ArrayList<>();
-    private boolean stale = true;
-    private boolean editingLines;
 
     StatusPanel(SchematicsModule module) {
         super("status", "Schematic", Anchor.TOP_LEFT, 4, 60);
         this.module = module;
-    }
-
-    /** What it says may have changed: its lines are made again when next drawn. */
-    void changed() {
-        stale = true;
     }
 
     @Override
@@ -39,105 +23,71 @@ final class StatusPanel extends HudElement {
         return module.isLoaded();
     }
 
-    private List<String> lines(HudCanvas canvas) {
-        boolean editing = canvas.editing() && !module.isLoaded();
-        if (stale || editing != editingLines) {
-            stale = false;
-            editingLines = editing;
-            build(canvas, editing);
-        }
-        return lines;
-    }
-
-    private void build(HudCanvas canvas, boolean editing) {
-        lines.clear();
-        tones.clear();
+    @Override
+    void build(HudCanvas canvas, boolean sample) {
         SchematicsModule.Loaded now = module.loaded();
         if (now == null) {
-            if (editing) {
-                add("Castle", Tone.ACCENT);
-                add("1200 of 4000 placed", Tone.TEXT);
-                add("3 wrong", Tone.WARNING);
+            if (sample) {
+                add(canvas, Lang.tr("Castle"), Tone.ACCENT);
+                add(canvas, Lang.format("%s of %s placed", 1200, 4000), Tone.TEXT);
+                add(canvas, Lang.format("%s wrong", 3), Tone.WARNING);
             }
             return;
         }
-        add(fit(canvas, now.schematic.name()), Tone.ACCENT);
+        add(canvas, now.schematic.name(), Tone.ACCENT);
         Verifier verifier = now.verifier;
         int total = now.schematic.blockCount();
-        add(Math.min(verifier.right(), total) + " of " + total + " placed", Tone.TEXT);
+        add(canvas, Lang.format("%s of %s placed", Math.min(verifier.right(), total), total), Tone.TEXT);
         int wrong = verifier.wrongBlocks() + verifier.wrongStates();
-        if (wrong > 0 || verifier.extra() > 0) {
-            StringBuilder problems = new StringBuilder();
-            if (wrong > 0) {
-                problems.append(wrong).append(" wrong");
-            }
-            if (verifier.extra() > 0) {
-                if (wrong > 0) {
-                    problems.append(", ");
-                }
-                problems.append(verifier.extra()).append(" extra");
-            }
-            add(problems.toString(), Tone.WARNING);
+        int extra = verifier.extra();
+        if (wrong > 0 && extra > 0) {
+            add(canvas, Lang.format("%s wrong, %s extra", wrong, extra), Tone.WARNING);
+        } else if (wrong > 0) {
+            add(canvas, Lang.format("%s wrong", wrong), Tone.WARNING);
+        } else if (extra > 0) {
+            add(canvas, Lang.format("%s extra", extra), Tone.WARNING);
         } else if (verifier.lookedAtAll() && verifier.right() >= total) {
-            add("Finished", Tone.POSITIVE);
+            add(canvas, Lang.tr("Finished"), Tone.POSITIVE);
         }
         Placement placement = now.placement;
-        String placed = placement.minX() + " " + placement.minY() + " " + placement.minZ();
-        if (placement.turns() != 0) {
-            placed += ", turned " + placement.turns() * 90 + "°";
+        String corner = placement.minX() + " " + placement.minY() + " " + placement.minZ();
+        int degrees = placement.turns() * 90;
+        boolean mirrored = placement.mirror() != Mirror.NONE;
+        String placed;
+        if (degrees != 0 && mirrored) {
+            placed = Lang.format("%s, turned %s°, mirrored", corner, degrees);
+        } else if (degrees != 0) {
+            placed = Lang.format("%s, turned %s°", corner, degrees);
+        } else if (mirrored) {
+            placed = Lang.format("%s, mirrored", corner);
+        } else {
+            placed = corner;
         }
-        if (placement.mirror() != Mirror.NONE) {
-            placed += ", mirrored";
+        add(canvas, placed, Tone.MUTED);
+        if (!module.isHere()) {
+            add(canvas, where(placement.dimension()), Tone.WARNING);
         }
-        add(placed, Tone.MUTED);
         if (module.layers.get() != SchematicsModule.Layers.ALL) {
             add(
-                    (module.layers.get() == SchematicsModule.Layers.ONE ? "Layer " : "Up to layer ") + module.layer(),
+                    canvas,
+                    module.layers.get() == SchematicsModule.Layers.ONE
+                            ? Lang.format("Layer %s", module.layer())
+                            : Lang.format("Up to layer %s", module.layer()),
                     Tone.MUTED);
         }
     }
 
-    private void add(String line, Tone tone) {
-        lines.add(line);
-        tones.add(tone);
-    }
-
-    /** {@code text} cut short with an ellipsis to fit {@link #MAX_WIDTH}. */
-    static String fit(HudCanvas canvas, String text) {
-        if (canvas.textWidth(text) <= MAX_WIDTH) {
-            return text;
+    /** Where it's placed, for a player in another dimension: "In the Overworld", translated. */
+    static String where(@Nullable String dimension) {
+        if (PlayerView.OVERWORLD.equals(dimension)) {
+            return Lang.tr("In the Overworld");
         }
-        String cut = text;
-        while (!cut.isEmpty() && canvas.textWidth(cut + "...") > MAX_WIDTH) {
-            cut = cut.substring(0, cut.length() - 1);
+        if (PlayerView.NETHER.equals(dimension)) {
+            return Lang.tr("In the Nether");
         }
-        return cut.strip() + "...";
-    }
-
-    @Override
-    public int width(HudCanvas canvas) {
-        int width = 0;
-        for (String line : lines(canvas)) {
-            width = Math.max(width, canvas.textWidth(line));
+        if (PlayerView.END.equals(dimension)) {
+            return Lang.tr("In the End");
         }
-        return width == 0 ? 0 : width + TextElement.PAD_X * 2;
-    }
-
-    @Override
-    public int height(HudCanvas canvas) {
-        int count = lines(canvas).size();
-        return count == 0 ? 0 : count * canvas.lineHeight() + TextElement.PAD_Y * 2 - 1;
-    }
-
-    @Override
-    public void draw(HudCanvas canvas) {
-        List<String> text = lines(canvas);
-        if (text.isEmpty()) {
-            return;
-        }
-        canvas.fill(0, 0, width(canvas), height(canvas), Tone.BACKGROUND);
-        for (int i = 0; i < text.size(); i++) {
-            canvas.text(text.get(i), TextElement.PAD_X, TextElement.PAD_Y + i * canvas.lineHeight(), tones.get(i));
-        }
+        return Lang.tr("In another dimension");
     }
 }

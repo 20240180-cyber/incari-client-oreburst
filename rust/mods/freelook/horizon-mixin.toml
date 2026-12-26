@@ -1,0 +1,77 @@
+# Incari's Freelook (features/freelook) for the Rust build (ADR 0068, 0069). Hooks by name where
+# Horizon's catalog has the hook point, by function for the fork's own. Its settings are the
+# client's (rust/mods/incari): the module menu shows them.
+[mod]
+id = "incari_freelook"
+version = "0.1.0"
+priority = 100
+
+[[module]]
+id = "runtime"
+file = "crates/horizon-client/src/game.rs"
+name = "incari_freelook"
+source = "runtime.rs"
+
+[[module]]
+id = "keys"
+file = "crates/horizon-client/src/game.rs"
+name = "incari_freelook_keys"
+source = "keys.rs"
+
+[[injection]]
+id = "key"
+hook = "input_key"
+hook_version = 2
+kind = "HEAD"
+helper = "key.rs"
+bindings = [
+  { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
+  { name = "key", ty = "&str", value = "key" },
+  { name = "action", ty = "mod_api::KeyAction", value = "action" },
+]
+
+[[injection]]
+id = "mouse"
+hook = "mouse_button_post"
+hook_version = 1
+kind = "HEAD"
+helper = "mouse.rs"
+bindings = [
+  { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
+  { name = "button", ty = "i32", value = "button" },
+  { name = "pressed", ty = "bool", value = "pressed" },
+]
+
+[[injection]]
+id = "tick"
+hook = "client_tick_post"
+hook_version = 1
+kind = "HEAD"
+helper = "tick.rs"
+bindings = [
+  { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
+]
+
+[[injection]]
+id = "turn"
+# turn is the fork's own hook point, not in Horizon's catalog: targeted by function.
+target = "horizon_client::game::native_hooks::turn::Game<'_>::native_turn"
+kind = "HEAD"
+helper = "turn.rs"
+bindings = [
+  { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
+  { name = "dx", ty = "f64", value = "dx" },
+  { name = "dy", ty = "f64", value = "dy" },
+  { name = "claimed", ty = "&mut bool", value = "&mut *claimed" },
+]
+
+[[injection]]
+id = "camera"
+# camera_rotation is the fork's own hook point, not in Horizon's catalog: targeted by function.
+target = "horizon_client::game::native_hooks::camera_rotation::Game<'_>::native_camera_rotation"
+kind = "HEAD"
+helper = "camera.rs"
+bindings = [
+  { name = "yaw", ty = "&mut f32", value = "&mut *yaw" },
+  { name = "pitch", ty = "&mut f32", value = "&mut *pitch" },
+]

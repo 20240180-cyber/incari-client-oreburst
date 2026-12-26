@@ -2,6 +2,7 @@ package incari.client.cosmetics;
 
 import incari.client.skins.OwnSkin;
 import incari.client.startup.DeferredModels;
+import incari.framework.lang.Lang;
 import incari.online.Cosmetic;
 import incari.online.Loadout;
 import java.util.UUID;
@@ -54,7 +55,7 @@ public final class PlayerPreview extends AbstractWidget {
     private @Nullable Cosmetic wornEmote;
 
     public PlayerPreview(int x, int y, int width, int height, Supplier<Loadout> loadout) {
-        super(x, y, width, height, Component.literal("Preview"));
+        super(x, y, width, height, Component.literal(Lang.tr("Preview")));
         this.loadout = loadout;
     }
 
@@ -89,7 +90,7 @@ public final class PlayerPreview extends AbstractWidget {
 
     @Override
     @SuppressWarnings("ReferenceEquality") // the same loadout object, not an equal one
-    protected void extractWidgetRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float a) {
+    protected void extractWidgetRenderState(GuiGraphicsExtractor graphics) {
         // The player renderer comes with the entity models, just after the title screen shows.
         if (!DeferredModels.ready()) {
             return;

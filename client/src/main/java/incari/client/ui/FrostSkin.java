@@ -4,7 +4,6 @@ import java.util.HashMap;
 import java.util.Map;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.gui.components.AbstractSelectionList;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.resources.Identifier;
 import org.jspecify.annotations.Nullable;
@@ -69,11 +68,13 @@ final class FrostSkin implements GuiSkin {
     private static final Identifier MENU_BACKGROUND = Screen.MENU_BACKGROUND;
     private static final Identifier INWORLD_MENU_BACKGROUND = texture("inworld_menu_background");
     private static final Identifier LIST_BACKGROUND = texture("menu_list_background");
-    private static final Identifier INWORLD_LIST_BACKGROUND = AbstractSelectionList.INWORLD_MENU_LIST_BACKGROUND;
+    private static final Identifier INWORLD_LIST_BACKGROUND = Screen.INWORLD_MENU_LIST_BACKGROUND;
     private static final Identifier HEADER_SEPARATOR = Screen.HEADER_SEPARATOR;
     private static final Identifier FOOTER_SEPARATOR = Screen.FOOTER_SEPARATOR;
-    private static final Identifier INWORLD_HEADER_SEPARATOR = Screen.INWORLD_HEADER_SEPARATOR;
-    private static final Identifier INWORLD_FOOTER_SEPARATOR = Screen.INWORLD_FOOTER_SEPARATOR;
+    private static final Identifier INWORLD_HEADER_SEPARATOR =
+            Identifier.withDefaultNamespace("textures/gui/inworld_header_separator.png");
+    private static final Identifier INWORLD_FOOTER_SEPARATOR =
+            Identifier.withDefaultNamespace("textures/gui/inworld_footer_separator.png");
 
     /** How long a hovered button's light sweep takes to cross it, in milliseconds. */
     private static final int SWEEP_MILLIS = 650;
@@ -365,6 +366,19 @@ final class FrostSkin implements GuiSkin {
         p = 1.0F - (1.0F - p) * (1.0F - p);
         int band = Math.max(16, width / 3);
         int left = x - band + Math.round(p * (width + band));
+        // A button scrolled out of its list's clip shows none of the band: the clip would be empty,
+        // and an empty clip stops the game ("Scissor size must be >0").
+        if (width <= 2 || height <= 2) {
+            return;
+        }
+        net.minecraft.client.gui.navigation.ScreenRectangle clip = graphics.incariScissor();
+        if (clip != null
+                && clip.intersection(new net.minecraft.client.gui.navigation.ScreenRectangle(
+                                        x + 1, y + 1, width - 2, height - 2)
+                                .transformAxisAligned(graphics.pose()))
+                        == null) {
+            return;
+        }
         graphics.enableScissor(x + 1, y + 1, x + width - 1, y + height - 1);
         RoundRects.band(graphics, left, y, band, height, Panels.alpha(0x38FFFFFF, fade));
         graphics.disableScissor();

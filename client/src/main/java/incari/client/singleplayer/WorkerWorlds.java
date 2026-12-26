@@ -6,6 +6,7 @@ import com.mojang.logging.LogUtils;
 import incari.client.net.PlatformEventLoopGroupHolder;
 import incari.client.net.PlatformSocketChannel;
 import incari.client.platform.ClientPlatform;
+import incari.framework.lang.Lang;
 import incari.platform.api.storage.PlatformStorage;
 import incari.platform.api.threads.PlatformChannel;
 import io.netty.bootstrap.Bootstrap;
@@ -33,6 +34,8 @@ import net.minecraft.client.gui.screens.worldselection.SelectWorldScreen;
 import net.minecraft.client.multiplayer.ClientHandshakePacketListenerImpl;
 import net.minecraft.client.multiplayer.LevelLoadTracker;
 import net.minecraft.network.Connection;
+import net.minecraft.network.QueryProperties;
+import net.minecraft.network.ServerConnectionDetails;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.network.protocol.login.ServerboundHelloPacket;
@@ -193,6 +196,8 @@ public final class WorkerWorlds {
                             files == null ? new byte[0] : files)
                     .encode();
             channel.send(WorldMessages.START, start, 0, start.length);
+            // A page closed or hidden mid-game saves the world: the page tells the worker itself.
+            channel.sendWhenLeaving(WorldMessages.SAVE);
         } catch (IOException | RuntimeException e) {
             LOGGER.error("Couldn't hand the world to singleplayer's server in a worker", e);
             channel.close();
@@ -207,7 +212,7 @@ public final class WorkerWorlds {
         if (!started.ready) {
             session = null;
             started.restoreIfLost();
-            showFailure(minecraft, started.failure != null ? started.failure : "The world's server stopped");
+            showFailure(minecraft, started.failure != null ? started.failure : Lang.tr("The world's server stopped"));
             return true;
         }
 
@@ -230,8 +235,7 @@ public final class WorkerWorlds {
                 .syncUninterruptibly();
         Duration loadTime = Duration.between(loadStart, Instant.now());
         client.initiateServerboundPlayConnection(
-                "singleplayer",
-                0,
+                new ServerConnectionDetails("singleplayer", 0, QueryProperties.EMPTY),
                 new ClientHandshakePacketListenerImpl(
                         client, minecraft, null, null, newWorld, loadTime, status -> {}, tracker, null));
         client.send(new ServerboundHelloPacket(
@@ -269,7 +273,7 @@ public final class WorkerWorlds {
     public static net.minecraft.network.chat.@Nullable Component publishedMessage() {
         Session current = session;
         return current != null && current.sharing != null
-                ? net.minecraft.network.chat.Component.literal("Sharing the world...")
+                ? net.minecraft.network.chat.Component.literal(Lang.tr("Sharing the world..."))
                 : null;
     }
 
@@ -388,7 +392,7 @@ public final class WorkerWorlds {
     private static void showFailure(Minecraft minecraft, String message) {
         minecraft.gui.setScreen(new AlertScreen(
                 () -> minecraft.gui.setScreen(new TitleScreen()),
-                Component.literal("Couldn't open the world"),
+                Component.literal(Lang.tr("Couldn't open the world")),
                 Component.literal(message)));
     }
 

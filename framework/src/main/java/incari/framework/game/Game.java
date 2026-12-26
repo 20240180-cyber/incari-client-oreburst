@@ -1,5 +1,6 @@
 package incari.framework.game;
 
+import incari.framework.setting.Key;
 import incari.framework.waypoint.Waypoint;
 import java.util.List;
 import java.util.function.BiConsumer;
@@ -132,6 +133,24 @@ public interface Game {
                 String title, String folder, List<String> extensions, BiConsumer<String, byte[]> chosen) {}
 
         @Override
+        public @Nullable String saveFile(String folder, String fileName, byte[] bytes) {
+            return null;
+        }
+
+        @Override
+        public void closeScreen() {}
+
+        @Override
+        public boolean lookingAt(int range, int[] block) {
+            return false;
+        }
+
+        @Override
+        public String keyName(Key key) {
+            return "";
+        }
+
+        @Override
         public void openScreenshots() {}
 
         @Override
@@ -146,7 +165,22 @@ public interface Game {
         public void overrideHitboxes(@Nullable Hitboxes hitboxes) {}
 
         @Override
+        public void overrideNoRender(@Nullable NoRender noRender) {}
+
+        @Override
+        public void predictBreaks(boolean crystals, boolean anchors) {}
+
+        @Override
         public void overrideBrightness(float level) {}
+
+        @Override
+        public void showPackSkies(float brightness) {}
+
+        @Override
+        public void noFog(boolean on) {}
+
+        @Override
+        public void motionBlur(float strength) {}
 
         @Override
         public void overrideHitColor(int rgb, int strength) {}
@@ -302,11 +336,49 @@ public interface Game {
     void overrideHitboxes(@Nullable Hitboxes hitboxes);
 
     /**
+     * Leaves out of the world what {@code noRender} hides, from the next frame (particles: from the
+     * next one made); null draws everything again. Held until changed.
+     */
+    void overrideNoRender(@Nullable NoRender noRender);
+
+    /**
+     * Takes away an end crystal the player hits ({@code crystals}), and a charged respawn anchor the
+     * player sets off where it explodes ({@code anchors}), on this client at once, not a round trip
+     * later when the server says so: the next one can go in its place without waiting for the ping.
+     * Only what the player's own click already sent the server: no packet more, none sooner. One
+     * the server keeps comes back. Both false gives the game's own back. Held until changed.
+     */
+    void predictBreaks(boolean crystals, boolean anchors);
+
+    /**
      * Lights the world as night vision would, at {@code level} from 0 (the game's own light) to 1
      * (everything fully lit), on this client only; a real night vision effect still shows if it's
      * stronger. Held until changed.
      */
     void overrideBrightness(float level);
+
+    /**
+     * Lifts the air's fog (with rain's, the Nether's and the End's), the sky's and the fade at the
+     * render distance's edge when {@code on}, on this client only: the world ends at a hard edge.
+     * Water, lava,
+     * powder snow, blindness and darkness keep theirs. False gives the game's own back. Held until
+     * changed.
+     */
+    void noFog(boolean on);
+
+    /**
+     * Blurs the world along the way it moves on screen as the player turns and moves, on this client
+     * only: {@code strength} is the share of a sixtieth of a second's movement smeared, from 0 (off:
+     * the game's own picture) to 1. The hand, HUD and menus stay sharp. Held until changed.
+     */
+    void motionBlur(float strength);
+
+    /**
+     * Draws the custom skies the resource packs bring (OptiFine's {@code optifine/sky/world0}), in
+     * the overworld on this client only, at {@code brightness} from 0 (none: the game's own sky) to
+     * 1 (as the pack made them). The game's sky is drawn under them. Held until changed.
+     */
+    void showPackSkies(float brightness);
 
     /**
      * Tints hurt entities {@code rgb} instead of red, {@code strength} percent of the way from their
@@ -380,7 +452,36 @@ public interface Game {
      * file's name and contents (game thread, screen closed), and isn't called on cancel.
      */
     void chooseFile(String title, String folder, List<String> extensions, BiConsumer<String, byte[]> chosen);
-        /** Starts a normal, server-authorized block-breaking action. */
+    /**
+     * Saves {@code bytes} as {@code fileName} in the game directory's {@code folder}, where {@link
+     * #chooseFile} finds it; in the browser it's downloaded too. A file already there is kept: the
+     * new one gets a number.
+     *
+     * @return the name it was saved under, or null if it couldn't be
+     */
+    @Nullable
+    String saveFile(String folder, String fileName, byte[] bytes);
+
+    /** Closes whatever screen is open over the world, back to playing. Nothing outside a world. */
+    void closeScreen();
+
+    /**
+     * The block the player looks at, however far past their reach, up to {@code range} blocks away:
+     * its x, y, z into {@code block}.
+     *
+     * @return false, {@code block} untouched, if there's none
+     */
+    boolean lookingAt(int range, int[] block);
+
+    /** What {@code key} is called on the player's keyboard, as the settings show it ("B"). */
+    String keyName(Key key);
+
+    /** Recording worlds and watching them again (ADR 0078). {@link Replay#NONE} where there's none. */
+    default Replay replay() {
+        return Replay.NONE;
+    }
+
+    /** Starts a normal, server-authorized block-breaking action. */
     default boolean startDestroyBlock(int x, int y, int z) {
         return false;
     }

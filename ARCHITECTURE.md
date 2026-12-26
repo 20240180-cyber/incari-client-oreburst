@@ -10,7 +10,7 @@ unchanged. Everything underneath it is different. The reasons behind each decisi
 | --- | --- | --- |
 | 5. Incari features | Module framework, modules, UI kit and look | `framework`, `features/*`, `online`, `client`'s `modules` and `ui` |
 | 4. Performance rewrites | Worker mesher, batched terrain, culling, memory diet, start-up | `mesher`, `render-webgl2`, `client`, patches |
-| 3. Minecraft client | The decompiled 26.3 client, compiled nearly as-is | `work/client` (generated), built by `client` |
+| 3. Minecraft client | The decompiled 26.4 client, compiled nearly as-is | `work/client` (generated), built by `client` |
 | 2. Java libraries | Mojang's pinned libraries (fastutil, Guava, Gson, JOML, Netty…), ViaVersion | Mojang's jars, Maven |
 | 1. Platform | Window, input, audio, graphics surface, networking, storage, threads | `platform-api`, `platform-desktop`, `platform-web` |
 
@@ -37,8 +37,8 @@ platform layer).
 | --- | --- | --- |
 | `platform-api` | The `Platform*` interfaces: window, input, audio, files, threads, worker pools, WebRTC, profiling | nothing |
 | `platform-desktop` | The LWJGL implementation, for development | `platform-api` |
-| `platform-web` | The browser implementation (Java over TeaVM JSO, plus TypeScript): file system and storage worker, WebRTC, Web Workers | `platform-api` |
-| `net` | WebSocket transport under the game's Netty pipeline; Eagler's handshake, messages, skins and relays | `platform-api` |
+| `platform-web` | The browser implementation (Java over TeaVM JSO, plus plain JavaScript workers): file system and storage worker, WebRTC, Web Workers | `platform-api` |
+| `net` | WebSocket transport under the game's Netty pipeline; Eagler's handshake, messages, skins and relays; Wisp; Microsoft sign-in over its own TLS (Bouncy Castle) | `platform-api` |
 | `via` | ViaVersion and ViaBackwards as a pipeline stage, to join servers of other versions | nothing |
 | `mesher` | Terrain mesher: section snapshot in, vertices out, byte-identical to the game's. Also compiled alone for workers | nothing |
 | `client` | The patched game plus the adapter code its patches call. Package map in [`client/README.md`](client/README.md) | `platform-api`, `net`, `via`, `mesher`, `framework`, `online`, `features/*` |
@@ -50,6 +50,7 @@ platform layer).
 | `app-desktop` | Desktop runtime: installs `platform-desktop`, starts the game | `client`, `platform-desktop` |
 | `app-web` | Browser build: entry point, mesher worker, loader page | `client`, `platform-web`, `web-classlib`, `render-webgl2` |
 | `tools/*` | Build CLI, TeaVM compile, shader and sprite translation, dev servers ([`tools/README.md`](tools/README.md)) | see `module-boundaries.txt` |
+| `rust/` | Not a Gradle module: Incari on Horizon, the experimental Rust build: the client (`incari_core`, its look, screens and framework) and its feature mods ([`rust/README.md`](rust/README.md), ADR 0068, 0069) | Horizon's hook points only |
 
 **Why `client` is one compilation:** patches call Incari code that uses game types, so the two can't
 be compiled separately. The vendor half is compiled without lint, and `strictCompile` rechecks

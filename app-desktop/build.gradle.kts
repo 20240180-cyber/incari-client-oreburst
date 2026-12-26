@@ -165,7 +165,7 @@ listOf("A" to "B", "B" to "A").forEach { (me, peer) ->
 
 // Incari accounts and chat (ADR 0058, ADR 0059) against a real online service: smokeOnlineA and
 // smokeOnlineB, run at the same time, each make an account on -Pincari.online (default a local
-// online service, ws://127.0.0.1:8080/v1/ws), join -Pincari.server (default the local 26.3 server,
+// online service, ws://127.0.0.1:8080/v1/ws), join -Pincari.server (default the local 26.4 server,
 // 127.0.0.1:25582), see each other as Incari players, become friends, message, block, and delete
 // their accounts.
 listOf("A" to "B", "B" to "A").forEach { (me, peer) ->
@@ -251,6 +251,13 @@ tasks.register<JavaExec>("smokeLayout") {
     runsGame(repoRoot.dir("run/smoke-layout").asFile, providers.provider { "IncariSmoke" }, "layout")
 }
 
+// Import World and Export on the world list: a world out as a zip and back in as a second one.
+tasks.register<JavaExec>("smokeWorlds") {
+    group = "verification"
+    description = "Exports a world from the world list, imports it again, and checks the list's layout at six GUI sizes."
+    runsGame(repoRoot.dir("run/smoke-worlds").asFile, providers.provider { "IncariSmoke" }, "worlds")
+}
+
 // The HUD editor (ADR 0049) from the module menu, dragged and resized in both GUI presets.
 tasks.register<JavaExec>("smokeHudEditor") {
     group = "verification"
@@ -284,6 +291,13 @@ tasks.register<JavaExec>("smokeVisualModules") {
     group = "verification"
     description = "Runs the visual and combat modules of ADR 0053, Hitboxes and Schematics in a world and screenshots them."
     runsGame(repoRoot.dir("run/smoke-visualmodules").asFile, providers.provider { "IncariSmoke" }, "visualmodules")
+}
+
+// ADR 0078: Replay records a singleplayer session, then watches it: camera, time, pause, jumps.
+tasks.register<JavaExec>("smokeReplay") {
+    group = "verification"
+    description = "Records a singleplayer session with Replay, watches it back and checks the playback."
+    runsGame(repoRoot.dir("run/smoke-replay").asFile, providers.provider { "IncariSmoke" }, "replay")
 }
 
 // ADR 0054: Shulker Tooltips, Screenshot Manager and Theme Editor.

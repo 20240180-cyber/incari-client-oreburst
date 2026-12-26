@@ -1,12 +1,15 @@
 package incari.client.net;
 
 import com.mojang.logging.LogUtils;
+import incari.client.account.ServerJoins;
 import incari.client.eagler.EaglerAuth;
 import incari.client.eagler.EaglerCookies;
 import incari.client.eagler.EaglerJoin;
 import incari.client.eagler.EaglerVoice;
 import incari.client.skins.OwnSkin;
+import incari.net.ConnectionReport;
 import incari.net.MessageFraming;
+import incari.net.NetConnectionChannel;
 import incari.net.WebSocketAddress;
 import incari.net.WebSocketUrl;
 import incari.net.eagler.EaglerHandshake;
@@ -42,6 +45,7 @@ import net.minecraft.client.multiplayer.resolver.ServerNameResolver;
 import net.minecraft.network.BandwidthDebugMonitor;
 import net.minecraft.network.Connection;
 import net.minecraft.network.DisconnectionDetails;
+import net.minecraft.network.ServerConnectionDetails;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.network.protocol.game.ClientboundLoginPacket;
@@ -51,6 +55,7 @@ import net.minecraft.network.protocol.status.ClientboundStatusResponsePacket;
 import net.minecraft.network.protocol.status.ServerStatus;
 import net.minecraft.network.protocol.status.ServerboundStatusRequestPacket;
 import net.minecraft.server.network.EventLoopGroupHolder;
+import net.minecraft.util.Util;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 
@@ -101,8 +106,14 @@ public final class ServerConnections {
     private static volatile int lastJoined = -1;
     /** The server the connect screen last prepared a join to. */
     private static volatile @Nullable Join lastJoin;
+    /** Whether the last connection opened was to a shared world, which {@link #lastJoin} isn't. */
+    private static volatile boolean lastWasRelay;
+    /** Whether the connect screen's last join reached the world: a kick after that isn't a refusal. */
+    private static volatile boolean lastJoinReachedWorld;
     /** The Eagler stage of the connect screen's last connection, if it was an Eagler one. */
     private static volatile @Nullable EaglerHandshake lastEagler;
+    /** The connect screen's last connection, for Connection Details; null for none. */
+    private static volatile @Nullable NetConnectionChannel lastChannel;
 
     private ServerConnections() {}
 
@@ -113,16 +124,32 @@ public final class ServerConnections {
      */
     public static void prepare(ServerData server, ServerAddress address) {
         NEXT.remove();
+        ServerVersions.applyQuickPlay(server);
         int retry = VersionRetry.retryProtocol(server);
         int protocol = retry >= 0 ? retry : targetProtocol(server, address);
         VersionRetry.joining(server, address, protocol);
         lastJoin = new Join(server, address);
+        lastWasRelay = false;
+        lastJoinReachedWorld = false;
+        lastChannel = null;
+        // Set again by connect() for a join that goes through it; a plain TCP join (the desktop's,
+        // as the game's own version) doesn't, and mustn't be judged by the last Eagler one's.
+        lastEagler = null;
         if (protocol != gameProtocol()) {
             LOGGER.info("Joining {} as {} through Via", address, ServerVersions.name(protocol));
-            IncariVia.configure(new File(Minecraft.getInstance().gameDirectory, "incari/via"), gameProtocol());
+            configureVia();
             IncariVia.load(protocol);
         }
         NEXT.set(new Plan(protocol));
+    }
+
+    /**
+     * Where Via keeps its files, the game's protocol, and how it joins online-mode servers older
+     * than 26.4 (the game's sign-in, on its IO pool: the session server is a web request).
+     */
+    private static void configureVia() {
+        IncariVia.configure(new File(Minecraft.getInstance().gameDirectory, "incari/via"), gameProtocol());
+        IncariVia.sessionJoins(ServerJoins::joinForVia, Util.ioPool());
     }
 
     /** Whether {@code Connection.connect} should hand this connection to {@link #connect}. */
@@ -187,6 +214,10 @@ public final class ServerConnections {
                         }
                         if (plan != null) {
                             lastEagler = eagler;
+                            if (channel instanceof NetConnectionChannel platform) {
+                                // Its report starts at the connect, after this initializer.
+                                lastChannel = platform;
+                            }
                         }
                         // The game logs a connection's failure only as its message; this keeps the stack.
                         pipeline.addLast("incari-errors", new JoinWatch(address, plan != null ? protocol : -1));
@@ -203,11 +234,13 @@ public final class ServerConnections {
      */
     public static ChannelFuture connectRelay(
             final RelayWorldAddress world, final EventLoopGroupHolder eventLoops, final Connection connection) {
+        lastWasRelay = true;
+        lastChannel = null;
         if (world.incariProtocol() >= 0) {
             return connectIncariHost(world, eventLoops, connection);
         }
         int protocol = LAN_PROTOCOL;
-        IncariVia.configure(new File(Minecraft.getInstance().gameDirectory, "incari/via"), gameProtocol());
+        configureVia();
         IncariVia.load(protocol);
         lastJoined = protocol;
         OwnSkin own = OwnSkin.load(Minecraft.getInstance().gameDirectory.toPath());
@@ -260,9 +293,32 @@ public final class ServerConnections {
                 .connect(world);
     }
 
+    /**
+     * {@code IncariTicks}, once a client tick: a join that reached a world counts as one, however its
+     * connection was built. {@link JoinWatch} sees it only on the connections it's in, not on the
+     * game's own pipeline (a desktop TCP join as the game's own version); a kick after it isn't a
+     * refusal ({@link ViaHint}).
+     */
+    public static void tick(Minecraft minecraft) {
+        if (!lastJoinReachedWorld && minecraft.level != null && minecraft.getConnection() != null) {
+            lastJoinReachedWorld = true;
+        }
+    }
+
+    /** How the connect screen's last connection went; null if it made none. Render thread. */
+    static @Nullable ConnectionReport lastReport() {
+        NetConnectionChannel channel = lastChannel;
+        return channel != null ? channel.report() : null;
+    }
+
     /** The join the connect screen last prepared, or null before the first. */
     static @Nullable Join lastJoin() {
         return lastJoin;
+    }
+
+    /** {@link Reconnect}: the server to join again, or null when the last connection wasn't to one. */
+    static @Nullable Join rejoinable() {
+        return lastWasRelay ? null : lastJoin;
     }
 
     /**
@@ -272,6 +328,15 @@ public final class ServerConnections {
     static boolean lastJoinDroppedDuringLogin() {
         EaglerHandshake stage = lastEagler;
         return stage != null && stage.droppedDuringLogin();
+    }
+
+    /**
+     * The server list entry of the connect screen's last join, if it was refused or dropped before
+     * reaching the world (not a shared world's), or null.
+     */
+    static @Nullable ServerData lastRefusedJoin() {
+        Join join = lastJoin;
+        return join == null || lastWasRelay || lastJoinReachedWorld ? null : join.server();
     }
 
     /** The protocol the connect screen last joined a server with, or -1 before the first join. */
@@ -286,12 +351,17 @@ public final class ServerConnections {
     // --- The server's version ----------------------------------------------------------------
 
     /**
-     * The version to join {@code server} with (ADR 0017, ADR 0018): the player's choice; else the
+     * The version to join {@code server} with (ADR 0017, ADR 0018): the game's own with Via off
+     * (ADR 0071); else the player's choice; else the
      * version an earlier "Auto" join found by being refused; else what the server says of itself
      * (the server list's ping this session, or a quick one now); else the game's own. A wrong
      * guess costs a refused login, which {@link VersionRetry} reads and joins again from.
      */
     private static int targetProtocol(ServerData server, ServerAddress address) {
+        if (!ServerVersions.usesVia(server)) {
+            // Via is off (ADR 0071): nothing to work out.
+            return gameProtocol();
+        }
         if (server.incariVersion != ServerVersions.AUTO && ServerVersions.isCompatible(server.incariVersion)) {
             return server.incariVersion;
         }
@@ -305,47 +375,94 @@ public final class ServerConnections {
                 && server.protocol != ServerVersions.UNKNOWN
                 && ServerVersions.isCompatible(server.protocol)) {
             // The server list pinged it this session, and it named its version.
-            return server.protocol;
+            return beneathEcho(server.protocol, server.version.getString(), address);
         }
-        int reported = url != null ? EaglerPings.detectProtocol(url) : probe(address);
-        LOGGER.info("{} says it speaks protocol {}", address, reported);
-        return reported != ServerVersions.UNKNOWN && ServerVersions.isCompatible(reported) ? reported : gameProtocol();
+        if (url != null) {
+            // Eagler servers' MOTDs name no version.
+            int reported = EaglerPings.detectProtocol(url);
+            LOGGER.info("{} says it speaks protocol {}", address, reported);
+            return reported != ServerVersions.UNKNOWN && ServerVersions.isCompatible(reported)
+                    ? reported
+                    : gameProtocol();
+        }
+        ServerStatus.Version status = probe(address);
+        if (status == null) {
+            LOGGER.info("{} didn't say which version it speaks", address);
+            return gameProtocol();
+        }
+        LOGGER.info("{} says it speaks protocol {}", address, status.protocol());
+        return ServerVersions.isCompatible(status.protocol())
+                ? beneathEcho(status.protocol(), status.name(), address)
+                : gameProtocol();
     }
 
-    /** The protocol a TCP server's status reports, or -1 if it doesn't answer in time. */
-    private static int probe(ServerAddress address) {
+    /**
+     * A ping's protocol, or the release under it: a server running ViaVersion itself answers a ping
+     * with the client's own protocol, and only its version's name ("Spigot 1.8.8") says it runs an
+     * old game. Joined as the game's version, the player would get none of that release's rules
+     * ({@link incari.client.legacy.LegacyRules}: 1.8's combat, sneaking, block shapes).
+     */
+    private static int beneathEcho(int protocol, String versionName, ServerAddress address) {
+        if (protocol != gameProtocol()) {
+            return protocol;
+        }
+        int named = ServerVersions.olderNamed(versionName, IncariVia::protocolNamed);
+        if (named < 0 || !ServerVersions.isCompatible(named)) {
+            return protocol;
+        }
+        LOGGER.info("{} answers as this version but names {}: joining as that", address, versionName);
+        return named;
+    }
+
+    /** What a TCP server's status says of its version, or null if it doesn't answer in time. */
+    private static ServerStatus.@Nullable Version probe(ServerAddress address) {
         Optional<InetSocketAddress> resolved =
                 ServerNameResolver.DEFAULT.resolveAddress(address).map(ResolvedServerAddress::asInetSocketAddress);
         if (resolved.isEmpty()) {
-            return -1;
+            return null;
         }
-        CompletableFuture<Integer> result = new CompletableFuture<>();
+        CompletableFuture<ServerStatus.@Nullable Version> result = new CompletableFuture<>();
         Connection connection;
         try {
             connection = Connection.connectToServer(resolved.get(), EventLoopGroupHolder.remote(false), null);
         } catch (RuntimeException e) {
             LOGGER.warn("Couldn't ask {} for its version: {}", address, e.toString());
-            return -1;
+            return null;
         }
-        // The connect future can finish before the connection sees its channel go active; until it
-        // does, what's sent waits for a tick of the connection, which nobody gives this one.
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(PROBE_TIMEOUT_SECONDS);
-        while (!connection.isConnected() && System.nanoTime() < deadline) {
-            try {
-                Thread.sleep(5);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                return -1;
+        try {
+            return askVersion(connection, address, result);
+        } finally {
+            if (connection.isConnected()) {
+                connection.disconnect(Component.translatable("multiplayer.status.cancelled"));
             }
         }
+    }
+
+    /**
+     * Sends {@code connection} a status request and waits for {@code result}. Nobody ticks this
+     * connection, so its listener never hears that it closed: the wait checks the channel itself, or
+     * a server that closes at once (a Wisp proxy's stream to a server that's down opens before it
+     * fails) would hold the join for the whole timeout.
+     */
+    private static ServerStatus.@Nullable Version askVersion(
+            Connection connection, ServerAddress address, CompletableFuture<ServerStatus.@Nullable Version> result) {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(PROBE_TIMEOUT_SECONDS);
+        // The connect future can finish before the connection sees its channel go active; until it
+        // does, what's sent waits for a tick of the connection, which nobody gives this one.
+        while (connection.isConnecting() && System.nanoTime() < deadline) {
+            if (!pause()) {
+                return null;
+            }
+        }
+        if (!connection.isConnected()) {
+            return null;
+        }
         connection.initiateServerboundStatusConnection(
-                address.getHost(), address.getPort(), new ClientStatusPacketListener() {
+                new ServerConnectionDetails(address.getHost(), address.getPort(), address.getProperties()),
+                new ClientStatusPacketListener() {
                     @Override
                     public void handleStatusResponse(ClientboundStatusResponsePacket packet) {
-                        result.complete(packet.status()
-                                .version()
-                                .map(ServerStatus.Version::protocol)
-                                .orElse(-1));
+                        result.complete(packet.status().version().orElse(null));
                         connection.disconnect(Component.translatable("multiplayer.status.finished"));
                     }
 
@@ -354,7 +471,7 @@ public final class ServerConnections {
 
                     @Override
                     public void onDisconnect(DisconnectionDetails details) {
-                        result.complete(-1);
+                        result.complete(null);
                     }
 
                     @Override
@@ -363,18 +480,28 @@ public final class ServerConnections {
                     }
                 });
         connection.send(ServerboundStatusRequestPacket.INSTANCE);
+        deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(PROBE_TIMEOUT_SECONDS);
+        // The answer is handled before the close that follows it, on the same event loop: a done
+        // result is checked first.
+        while (!result.isDone() && connection.isConnected() && System.nanoTime() < deadline) {
+            if (!pause()) {
+                return null;
+            }
+        }
+        if (!result.isDone()) {
+            LOGGER.warn("{} didn't say its version", address);
+        }
+        return result.getNow(null);
+    }
+
+    /** A short wait between checks; false if the thread was interrupted. */
+    private static boolean pause() {
         try {
-            return result.get(PROBE_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            Thread.sleep(5);
+            return true;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            return -1;
-        } catch (Exception e) {
-            LOGGER.warn("{} didn't say its version: {}", address, e.toString());
-            return -1;
-        } finally {
-            if (connection.isConnected()) {
-                connection.disconnect(Component.translatable("multiplayer.status.cancelled"));
-            }
+            return false;
         }
     }
 
@@ -427,6 +554,7 @@ public final class ServerConnections {
         @Override
         public void channelRead(ChannelHandlerContext ctx, Object message) {
             if (message instanceof ClientboundLoginPacket && protocol >= 0) {
+                lastJoinReachedWorld = true;
                 VersionRetry.joined(protocol);
             }
             ctx.fireChannelRead(message);

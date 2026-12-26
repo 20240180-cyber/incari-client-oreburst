@@ -1,0 +1,47 @@
+# Incari's Fast Crystal (features/fastcrystal) for the Rust build (ADR 0068, 0069, 0073). Hooks by
+# name where Horizon's catalog has the hook point, by function for the fork's own. Its settings are
+# the client's (rust/mods/incari), shown in the module menu.
+[mod]
+id = "incari_fastcrystal"
+version = "0.1.0"
+priority = 100
+
+[[module]]
+id = "runtime"
+file = "crates/horizon-client/src/game.rs"
+name = "incari_fastcrystal"
+source = "runtime.rs"
+
+[[injection]]
+id = "attacked"
+# object_attacked is the fork's own hook point, not in Horizon's catalog: targeted by function.
+target = "horizon_client::game::native_hooks::object_attacked::Game<'_>::native_object_attacked"
+kind = "HEAD"
+helper = "attacked.rs"
+bindings = [
+  { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
+  { name = "entity", ty = "u32", value = "entity" },
+]
+
+[[injection]]
+id = "used"
+# block_used is the fork's own hook point, not in Horizon's catalog: targeted by function.
+target = "horizon_client::game::native_hooks::block_used::Game<'_>::native_block_used"
+kind = "HEAD"
+helper = "used.rs"
+bindings = [
+  { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
+  { name = "pos", ty = "[i32; 3]", value = "pos" },
+  { name = "main_hand", ty = "bool", value = "main_hand" },
+  { name = "sequence", ty = "i32", value = "sequence" },
+]
+
+[[injection]]
+id = "tick"
+hook = "client_tick_post"
+hook_version = 1
+kind = "HEAD"
+helper = "tick.rs"
+bindings = [
+  { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
+]

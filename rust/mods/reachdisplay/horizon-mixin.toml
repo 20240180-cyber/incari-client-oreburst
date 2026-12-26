@@ -1,0 +1,46 @@
+# Incari's Reach Display (features/reachdisplay) for the Rust build (ADR 0068, 0069). Hooks by name
+# where Horizon's catalog has the hook point, by function for the fork's own. Its settings and HUD
+# element are the client's (rust/mods/incari): the module menu shows them and the HUD editor places
+# it.
+[mod]
+id = "incari_reachdisplay"
+version = "0.1.0"
+priority = 100
+
+[[module]]
+id = "runtime"
+file = "crates/horizon-client/src/game.rs"
+name = "incari_reachdisplay"
+source = "runtime.rs"
+
+[[injection]]
+id = "reach"
+# attack_reach is the fork's own hook point, not in Horizon's catalog: targeted by function.
+target = "horizon_client::game::native_hooks::attack_reach::Game<'_>::native_attack_reach"
+kind = "HEAD"
+helper = "reach.rs"
+bindings = [
+  { name = "distance", ty = "f64", value = "distance" },
+]
+
+[[injection]]
+id = "frame"
+hook = "render_frame_pre"
+hook_version = 2
+kind = "HEAD"
+helper = "frame.rs"
+bindings = [
+  { name = "elapsed", ty = "std::time::Duration", value = "elapsed" },
+]
+
+[[injection]]
+id = "hud"
+hook = "render_gui_post"
+hook_version = 1
+kind = "HEAD"
+helper = "hud.rs"
+bindings = [
+  { name = "game", ty = "&crate::game::Game<'_>", value = "self" },
+  { name = "batch", ty = "&mut horizon_client::hud::HudBatch", value = "&mut *draw" },
+  { name = "corners", ty = "&mut horizon_client::extras_hud::Corners", value = "&mut *corners" },
+]

@@ -12,7 +12,9 @@ holds the dev server, browser checks, screenshot diffs, benchmark and packaging.
 
 ## What changes what TeaVM sees
 
-`Main` first checks that `tools/teavm-patches`' classes, not TeaVM's, are loaded. Then:
+`Main` first checks that `tools/teavm-patches`' classes, not TeaVM's, are loaded. The class path
+leaves out the client classes `rules.txt` marks `absent` (`LeftOutHidingLoader`), so references to
+them are missing symbols the removal strips. Then:
 
 | Class | Does |
 | --- | --- |
@@ -22,7 +24,7 @@ holds the dev server, browser checks, screenshot diffs, benchmark and packaging.
 | `MonitorElision` | Drop monitors from methods that can't suspend, so they don't become coroutines (ADR 0006) |
 | `TypeCaptures` | Keep generic superclasses that `TypeToken`s and Netty handlers read at run time |
 | `JspiTransformer` | Route fibers through JSPI in the Fast build (ADR 0036) |
-| `JsoIntrinsics`, `MathIntrinsics` | Cheaper JavaScript calls; `Math.floor`/`ceil`/`sqrt` as wasm instructions |
+| `JsoIntrinsics` | Cheaper JavaScript calls (TeaVM compiles `Math.floor`/`ceil`/`sqrt` to wasm instructions itself) |
 | `ThrowCensus` | Count throws (`-Pteavm.throwCensus`, ADR 0033) |
 | `WasmOpt` | Run Binaryen's wasm-opt on the Fast release build (ADR 0043) |
 

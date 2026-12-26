@@ -2,16 +2,17 @@ package com.mojang.blaze3d.platform;
 
 import incari.client.modules.IncariModules;
 import incari.client.platform.ClientPlatform;
+import incari.client.platform.PlatformNotices;
+import incari.platform.api.PlatformNotice;
 import incari.platform.api.input.KeyAction;
-import incari.platform.api.input.KeyModifiers;
 import incari.platform.api.window.PlatformEventListener;
 import java.util.List;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.options.controls.KeyBindsScreen;
-import net.minecraft.client.input.InputQuirks;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonInfo;
 import net.minecraft.client.input.PreeditEvent;
+import net.minecraft.client.server.IntegratedServer;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -57,6 +58,10 @@ public class SDLEventHandler implements PlatformEventListener {
         looping = true;
         ClientPlatform.get().endFrame();
         ClientPlatform.get().pollEvents(this);
+        // In a world, closing the page loses what the last save didn't keep (a browser asks first),
+        // and Ctrl+W, sprinting forward, is the browser's close-tab shortcut.
+        this.window.platformWindow().setLeaveWarning(this.minecraft.level != null);
+        PlatformNotices.tick(this.minecraft);
     }
 
     /**
@@ -111,6 +116,12 @@ public class SDLEventHandler implements PlatformEventListener {
         if (minimized) {
             // A hidden page may be closed next, with nothing run after.
             IncariModules.saveNow();
+            // Singleplayer's server on the page saves now too, as it does when the game pauses (a
+            // world in a worker is told by the page itself: PlatformChannel.sendWhenLeaving).
+            IntegratedServer server = this.minecraft.getSingleplayerServer();
+            if (server != null) {
+                server.execute(() -> server.saveEverything(true, false, false));
+            }
         }
         this.window.onMinimized(minimized);
     }
@@ -160,7 +171,7 @@ public class SDLEventHandler implements PlatformEventListener {
                     case RELEASE -> ACTION_RELEASE;
                     case REPEAT -> ACTION_REPEAT;
                 };
-        KeyEvent event = new KeyEvent(scancode, keyCode, modifiers);
+        KeyEvent event = new KeyEvent(scancode, keyCode, modifiers, action == KeyAction.REPEAT);
         long handle = this.window.handle();
         this.minecraft.execute(() -> this.minecraft.keyboardHandler.keyPress(handle, gameAction, event));
     }
@@ -208,22 +219,17 @@ public class SDLEventHandler implements PlatformEventListener {
 
     @Override
     public void mouseWheel(final double dx, final double dy, final int modifiers) {
-        double scrollX = dx;
-        double scrollY = dy;
-        // macOS turns Shift+wheel into horizontal scrolling; the game wants it vertical again.
-        if (InputQuirks.SHIFT_INVERTS_SCROLL_AXIS && dy == 0.0 && dx != 0.0 && (modifiers & KeyModifiers.SHIFT) != 0) {
-            scrollX = 0.0;
-            scrollY = -dx;
-        }
-        double finalX = scrollX;
-        double finalY = scrollY;
         long handle = this.window.handle();
-        this.minecraft.execute(() -> this.minecraft.mouseHandler.onScroll(handle, finalX, finalY));
+        this.minecraft.execute(() -> this.minecraft.mouseHandler.onScroll(handle, dx, dy));
+    }
+
+    @Override
+    public void notice(final PlatformNotice notice) {
+        PlatformNotices.show(this.minecraft, notice);
     }
 
     @Override
     public void filesDropped(final List<String> paths) {
-        long handle = this.window.handle();
-        this.minecraft.execute(() -> this.minecraft.mouseHandler.onDrop(handle, paths));
+        this.minecraft.execute(() -> this.minecraft.mouseHandler.onDrop(paths));
     }
 }

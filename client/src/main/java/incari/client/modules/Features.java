@@ -8,6 +8,8 @@ import incari.features.coordinates.Coordinates;
 import incari.features.cps.Cps;
 import incari.features.crosshair.CrosshairEditor;
 import incari.features.customscoreboard.CustomScoreboard;
+import incari.features.customsky.CustomSky;
+import incari.features.fastcrystal.FastCrystal;
 import incari.features.fpsdisplay.FpsDisplay;
 import incari.features.freelook.Freelook;
 import incari.features.fullbright.Fullbright;
@@ -19,14 +21,19 @@ import incari.features.keystrokes.Keystrokes;
 import incari.features.lowfire.LowFire;
 import incari.features.lowshield.LowShield;
 import incari.features.minimap.Minimap;
+import incari.features.motionblur.MotionBlurModule;
+import incari.features.nofog.NoFog;
 import incari.features.nohurtcam.NoHurtCam;
+import incari.features.norender.NoRenderModule;
 import incari.features.oldanimations.OldAnimations;
 import incari.features.oldtextures.OldTextures;
 import incari.features.reachdisplay.ReachDisplay;
+import incari.features.replay.ReplayModule;
 import incari.features.saturation.Saturation;
 import incari.features.schematics.SchematicsModule;
 import incari.features.shieldtotem.ShieldTotem;
-import incari.features.shortswords.ShortSwords;
+import incari.features.shiftdrag.ShiftDrag;
+import incari.features.shortitems.ShortItems;
 import incari.features.shulkertooltips.ShulkerTooltips;
 import incari.features.theme.ThemeEditor;
 import incari.features.togglesprint.ToggleSprint;
@@ -63,14 +70,18 @@ final class Features {
                 new CooldownIndicator(),
                 new HitEffects(),
                 new HitboxesModule(),
+                new FastCrystal(),
                 new OldAnimations(),
                 new Freelook(),
                 new Zoom(),
                 new CrosshairEditor(),
                 new LowShield(),
-                new ShortSwords(),
+                new ShortItems(),
                 new WeatherChanger(),
                 new Fullbright(),
+                new NoFog(),
+                new MotionBlurModule(),
+                new CustomSky(),
                 new BlockOutline(),
                 new HitColor(),
                 new EnchantGlint(),
@@ -79,8 +90,11 @@ final class Features {
                 new ClearChat(),
                 new LowFire(),
                 new NoHurtCam(),
+                new NoRenderModule(),
                 new WaypointsModule(),
                 new SchematicsModule(),
-                new ShulkerTooltips());
+                new ReplayModule(),
+                new ShulkerTooltips(),
+                new ShiftDrag());
     }
 }

@@ -1,5 +1,6 @@
 package incari.app.desktop.smoke;
 
+import incari.client.net.ConnectionDetailsScreen;
 import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -12,6 +13,7 @@ import net.minecraft.client.Screenshot;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.screens.ChatScreen;
 import net.minecraft.client.gui.screens.ConnectScreen;
+import net.minecraft.client.gui.screens.DisconnectedScreen;
 import net.minecraft.client.gui.screens.PauseScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.TitleScreen;
@@ -20,6 +22,7 @@ import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.client.multiplayer.ServerStatusPinger;
 import net.minecraft.client.multiplayer.resolver.ServerAddress;
 import net.minecraft.client.server.IntegratedServer;
+import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.server.MinecraftServer;
@@ -169,12 +172,16 @@ public final class SmokeTest {
                 hudModulesScenario();
             } else if (mode.equals("visualmodules")) {
                 visualModulesScenario();
+            } else if (mode.equals("replay")) {
+                replayScenario();
             } else if (mode.equals("screenmodules")) {
                 screenModulesScenario();
             } else if (mode.equals("fit")) {
                 fitScenario();
             } else if (mode.equals("layout")) {
                 layoutScenario();
+            } else if (mode.equals("worlds")) {
+                worldsScenario();
             } else if (mode.equals("cosmetics")) {
                 cosmeticsScenario();
             } else if (mode.equals("mesher")) {
@@ -241,6 +248,389 @@ public final class SmokeTest {
         boolean left = waitUntil(
                 Duration.ofMinutes(1), () -> minecraft.level == null && minecraft.gui.screen() instanceof TitleScreen);
         report.check("save and quit", left, left ? "back on the title screen" : stateDescription());
+    }
+
+    /**
+     * Replay (ADR 0078): a singleplayer session recorded, then watched: the camera a spectator,
+     * the recording player in the world, time running, pause freezing it, jumps forward and back,
+     * and leaving back to the replay list.
+     */
+    private void replayScenario() throws Exception {
+        waitForTitle();
+        incari.framework.ModuleSystem system = onGameThread(incari.client.modules.IncariModules::system);
+        incari.framework.Module replayModule = module(system, "replay");
+        incari.framework.game.Replay replay = incari.client.replay.Replays.INSTANCE;
+        onGameThread(() -> {
+            if (replayModule.settings().get("singleplayer")
+                    instanceof incari.framework.setting.BooleanSetting setting) {
+                setting.set(true);
+            }
+            replayModule.setEnabled(true);
+            return null;
+        });
+        Path folder = minecraft.gameDirectory.toPath().resolve("replays");
+        java.util.Set<Path> before = replayFiles(folder);
+        newSurvivalWorld();
+        boolean loaded = waitUntil(Duration.ofMinutes(3), () -> inWorld() && player().tickCount > 60);
+        report.check("replay: world to record", loaded, loaded ? "" : stateDescription());
+        if (!loaded) {
+            screenshot("fail-world");
+            return;
+        }
+        report.check("replay: recording", onGameThread(replay::recording), "");
+        takeControl();
+        java.util.UUID recorded = onGameThread(() -> player().getUUID());
+        walk();
+        onGameThread(() -> {
+            replay.mark();
+            return null;
+        });
+        jump();
+        look();
+        holdKey(26, 'w', Duration.ofSeconds(2));
+        sleep(Duration.ofSeconds(1));
+        long recordedFor = onGameThread(replay::recordedMillis);
+        report.check("replay: recorded time runs", recordedFor > 4_000, recordedFor + " ms");
+        screenshot("replay-recording");
+        onGameThread(() -> {
+            minecraft.disconnectWithSavingScreen();
+            return null;
+        });
+        waitUntil(Duration.ofMinutes(1), () -> onGameThread(() -> minecraft.level == null));
+        boolean saved = waitUntil(Duration.ofSeconds(10), () -> !onGameThread(replay::recording));
+        java.util.Set<Path> made = replayFiles(folder);
+        made.removeAll(before);
+        report.check("replay: saved on leaving", saved && made.size() == 1, made.toString());
+        if (made.size() != 1) {
+            return;
+        }
+        Path file = made.iterator().next();
+        // The header's length (ADR 0078's format: magic, version, protocol, then the length).
+        long length;
+        try (java.io.DataInputStream in = new java.io.DataInputStream(java.nio.file.Files.newInputStream(file))) {
+            in.readInt();
+            in.readUnsignedShort();
+            in.readInt();
+            length = in.readInt() & 0xFFFFFFFFL;
+        }
+        report.check(
+                "replay: file finished",
+                length > 0 && length >= recordedFor - 1_000,
+                length + " ms, " + java.nio.file.Files.size(file) + " bytes");
+
+        String refused = onGameThread(() -> incari.client.replay.Replays.INSTANCE.watch(minecraft, file));
+        report.check("replay: opens", refused == null, String.valueOf(refused));
+        boolean watching = waitUntil(Duration.ofMinutes(2), () -> inWorld() && player().tickCount > 20);
+        report.check("replay: world shown", watching, watching ? "" : stateDescription());
+        if (!watching) {
+            screenshot("fail-replay");
+            return;
+        }
+        boolean spectator =
+                onGameThread(() -> player().isSpectator() && !player().getUUID().equals(recorded));
+        report.check("replay: camera is a spectator of its own", spectator, "");
+        boolean seen = waitUntil(
+                Duration.ofSeconds(10),
+                () -> onGameThread(() -> {
+                    net.minecraft.world.entity.player.Player other = level().getPlayerByUUID(recorded);
+                    return other != null && other.getId() != player().getId();
+                }));
+        report.check("replay: the recording player is in the world", seen, "");
+        long start = onGameThread(replay::position);
+        sleep(Duration.ofSeconds(2));
+        long later = onGameThread(replay::position);
+        report.check("replay: time runs", later - start >= 1_000, start + " -> " + later + " ms");
+        screenshot("replay-watching");
+        report.check(
+                "replay: the marker made while recording is there",
+                onGameThread(replay::markers) == 1,
+                onGameThread(replay::markers) + " markers");
+        replayPath(replay);
+
+        onGameThread(() -> {
+            replay.setPaused(true);
+            return null;
+        });
+        sleep(Duration.ofMillis(300));
+        long pausedAt = onGameThread(replay::position);
+        boolean frozen = onGameThread(() -> level().tickRateManager().isFrozen());
+        sleep(Duration.ofSeconds(1));
+        report.check(
+                "replay: pause stops time and the world",
+                frozen && onGameThread(replay::position) == pausedAt,
+                pausedAt + " ms, frozen " + frozen);
+        onGameThread(() -> {
+            replay.setPaused(false);
+            replay.seek(replay.position() + 2_000);
+            return null;
+        });
+        boolean forward = waitUntil(Duration.ofSeconds(10), () -> !onGameThread(replay::seeking));
+        // At most the end: where its last packet is.
+        long wanted = Math.min(pausedAt + 2_000, onGameThread(replay::length) - 100);
+        report.check(
+                "replay: jumps forward",
+                forward && onGameThread(replay::position) >= wanted,
+                onGameThread(replay::position) + " ms, wanted " + wanted);
+
+        onGameThread(() -> {
+            replay.seek(500);
+            return null;
+        });
+        sleep(Duration.ofMillis(700));
+        boolean back = waitUntil(
+                Duration.ofMinutes(2), () -> !onGameThread(replay::seeking) && inWorld() && player().tickCount > 20);
+        long afterBack = onGameThread(replay::position);
+        report.check(
+                "replay: jumps back",
+                back && afterBack < pausedAt,
+                afterBack + " ms" + (back ? "" : ", " + stateDescription()));
+        boolean seenAgain =
+                waitUntil(Duration.ofSeconds(10), () -> onGameThread(() -> level().getPlayerByUUID(recorded) != null));
+        report.check("replay: the recording player after the jump back", seenAgain, "");
+        screenshot("replay-after-jump");
+
+        onGameThread(() -> {
+            minecraft.disconnectFromWorld(net.minecraft.client.multiplayer.ClientLevel.DEFAULT_QUIT_MESSAGE);
+            return null;
+        });
+        boolean list = waitUntil(
+                Duration.ofSeconds(20),
+                () -> onGameThread(() -> minecraft.gui.screen() instanceof incari.client.replay.ReplayListScreen));
+        report.check("replay: leaving goes to the replay list", list, stateDescription());
+        report.check("replay: watching ends", !onGameThread(replay::watching), "");
+        screenshot("replay-list");
+        replayOnDemand(replayModule, replay, folder);
+    }
+
+    /**
+     * Replay's record key (ADR 0080): a world not recorded on joining, recorded from part-way
+     * through by the key, stopped by it again, then watched: the world as it was when the key was
+     * pressed (its chunks, a mob, the scoreboard) is all there.
+     */
+    private void replayOnDemand(incari.framework.Module replayModule, incari.framework.game.Replay replay, Path folder)
+            throws Exception {
+        onGameThread(() -> {
+            minecraft.gui.setScreen(new net.minecraft.client.gui.screens.TitleScreen());
+            if (replayModule.settings().get("singleplayer")
+                    instanceof incari.framework.setting.BooleanSetting setting) {
+                setting.set(false);
+            }
+            return null;
+        });
+        java.util.Set<Path> before = replayFiles(folder);
+        newSurvivalWorld();
+        boolean loaded = waitUntil(Duration.ofMinutes(3), () -> inWorld() && player().tickCount > 100);
+        report.check("replay key: world", loaded, loaded ? "" : stateDescription());
+        if (!loaded) {
+            screenshot("fail-world-key");
+            return;
+        }
+        report.check("replay key: not recorded on joining", !onGameThread(replay::recording), "");
+        serverCommand("scoreboard objectives add incari dummy \"Incari\"");
+        serverCommand("scoreboard objectives setdisplay sidebar incari");
+        serverCommand("scoreboard players set Snow incari 12");
+        serverCommand("execute at @p run summon villager ~3 ~ ~ {NoAI:1b,Invulnerable:1b,CustomName:'\"Keyed\"'}");
+        boolean mob = waitUntil(Duration.ofSeconds(10), () -> onGameThread(() -> villagerNear() != null));
+        report.check("replay key: a mob to record", mob, "");
+        onGameThread(() -> {
+            replay.startRecording();
+            return null;
+        });
+        report.check("replay key: recording from the key", onGameThread(replay::recording), "");
+        takeControl();
+        walk();
+        sleep(Duration.ofSeconds(2));
+        long bytes = onGameThread(replay::recordedBytes);
+        report.check("replay key: the world written first", bytes > 100_000, bytes + " bytes");
+        onGameThread(() -> {
+            replay.stopRecording();
+            return null;
+        });
+        report.check("replay key: stopped by the key", !onGameThread(replay::recording), "");
+        java.util.Set<Path> made = replayFiles(folder);
+        made.removeAll(before);
+        report.check("replay key: saved", made.size() == 1, made.toString());
+        onGameThread(() -> {
+            minecraft.disconnectWithSavingScreen();
+            return null;
+        });
+        waitUntil(Duration.ofMinutes(1), () -> onGameThread(() -> minecraft.level == null));
+        if (made.size() != 1) {
+            return;
+        }
+        Path file = made.iterator().next();
+        String refused = onGameThread(() -> incari.client.replay.Replays.INSTANCE.watch(minecraft, file));
+        report.check("replay key: opens", refused == null, String.valueOf(refused));
+        boolean watching = waitUntil(Duration.ofMinutes(2), () -> inWorld() && player().tickCount > 40);
+        report.check("replay key: world shown", watching, watching ? "" : stateDescription());
+        if (!watching) {
+            screenshot("fail-replay-key");
+            return;
+        }
+        int chunks = onGameThread(() -> level().getChunkSource().getLoadedChunksCount());
+        report.check("replay key: chunks from before the key", chunks > 50, chunks + " chunks");
+        boolean mobSeen = waitUntil(Duration.ofSeconds(10), () -> onGameThread(() -> villagerNear() != null));
+        report.check("replay key: the mob from before the key", mobSeen, "");
+        boolean scores = onGameThread(() -> level().getScoreboard().getObjective("incari") != null);
+        report.check("replay key: the scoreboard from before the key", scores, "");
+        boolean self = waitUntil(
+                Duration.ofSeconds(10),
+                () -> onGameThread(() -> level().players().size() >= 2));
+        report.check(
+                "replay key: the recording player is in the world",
+                self,
+                onGameThread(() -> level().players().size()) + " players");
+        screenshot("replay-key-watching");
+        onGameThread(() -> {
+            minecraft.disconnectFromWorld(net.minecraft.client.multiplayer.ClientLevel.DEFAULT_QUIT_MESSAGE);
+            return null;
+        });
+        waitUntil(Duration.ofSeconds(20), () -> onGameThread(() -> minecraft.level == null));
+    }
+
+    /** A villager named "Keyed" within 16 blocks of the player, if there is one. Game thread. */
+    private net.minecraft.world.entity.@org.jspecify.annotations.Nullable Entity villagerNear() {
+        for (net.minecraft.world.entity.Entity entity : level().entitiesForRendering()) {
+            if (entity.getType().equals(net.minecraft.world.entity.EntityTypes.VILLAGER)
+                    && entity.distanceTo(player()) < 16) {
+                return entity;
+            }
+        }
+        return null;
+    }
+
+    /** Replay's camera path, roll, players and timeline: a path laid by keyframes, then played. */
+    private void replayPath(incari.framework.game.Replay replay) {
+        Vec3 from = onGameThread(() -> {
+            player().snapTo(player().getX(), player().getY() + 4, player().getZ(), 0, 30);
+            return player().getEyePosition();
+        });
+        sleep(Duration.ofMillis(200));
+        onGameThread(() -> {
+            replay.addCameraKeyframe();
+            replay.addTimeKeyframe();
+            player().snapTo(player().getX() + 12, player().getY() + 3, player().getZ() + 6, 90, 20);
+            return null;
+        });
+        sleep(Duration.ofMillis(200));
+        onGameThread(() -> {
+            replay.addCameraKeyframe();
+            player().snapTo(player().getX() + 12, player().getY() + 3, player().getZ() + 6, 120, 20);
+            return null;
+        });
+        sleep(Duration.ofMillis(200));
+        Vec3 to = onGameThread(() -> {
+            replay.addCameraKeyframe();
+            replay.setPathShown(true);
+            // Back near the start, to see the path drawn from there.
+            player().snapTo(from.x - 3, from.y - 1.62, from.z - 6, 20, 15);
+            return new Vec3(from.x + 24, from.y + 6, from.z + 12);
+        });
+        report.check(
+                "replay: camera keyframes lay a path",
+                onGameThread(replay::pathLength) == 6_000,
+                onGameThread(replay::pathLength) + " ms");
+        sleep(Duration.ofMillis(300));
+        screenshot("replay-path-shown");
+        onGameThread(() -> {
+            replay.openTimeline();
+            return null;
+        });
+        sleep(Duration.ofMillis(500));
+        screenshot("replay-editor");
+        // Rendering needs the browser's recorder: here it says so and plays nothing.
+        boolean renderRefused = onGameThread(() -> {
+            incari.client.replay.Replays.INSTANCE.renderPath();
+            return !incari.client.replay.Replays.INSTANCE.canRender()
+                    && !replay.playingPath()
+                    && !incari.client.replay.Replays.INSTANCE.rendering();
+        });
+        report.check("replay: rendering is the browser's only", renderRefused, "");
+        long t0 = System.nanoTime();
+        onGameThread(() -> {
+            minecraft.gui.setScreen(null);
+            replay.playPath(true);
+            return null;
+        });
+        long t1 = System.nanoTime();
+        // The path starts with a jump back, which leaves the world and joins again: the game drops
+        // what it was asked meanwhile. Asked after that.
+        sleep(Duration.ofMillis(700));
+        // The time keyframe is behind the replay now: the path starts with a jump back to it.
+        String[] last = {""};
+        boolean playing = waitUntil(
+                Duration.ofSeconds(30),
+                () -> onGameThread(() -> {
+                    String now = "screen "
+                            + (minecraft.gui.screen() == null
+                                    ? "none"
+                                    : minecraft.gui.screen().getClass().getSimpleName())
+                            + " playing " + replay.playingPath() + " seeking " + replay.seeking() + " at "
+                            + replay.pathPosition() / 1000;
+                    if (!last[0].contains(now)) {
+                        last[0] += " | " + now;
+                    }
+                    return minecraft.gui.screen() == null
+                            && replay.playingPath()
+                            && !replay.seeking()
+                            && replay.pathPosition() > 1_000;
+                }));
+        // Where the camera is, and where on the path, at once.
+        double[] seen = onGameThread(() -> {
+            Vec3 camera = minecraft.gameRenderer.mainCamera().position();
+            return new double[] {camera.x, camera.y, camera.z, replay.pathPosition()};
+        });
+        screenshot("replay-path-playing");
+        Vec3 middle = new Vec3(seen[0], seen[1], seen[2]);
+        double along =
+                middle.subtract(from).dot(to.subtract(from)) / to.subtract(from).lengthSqr();
+        report.check(
+                "replay: the camera moves along the path",
+                playing && along > 0.05 && along < 0.95,
+                String.format(java.util.Locale.ROOT, "%.0f%% of the way at %.1f s", along * 100, seen[3] / 1000)
+                        + (playing
+                                ? ""
+                                : ", " + stateDescription() + ", play took " + (t1 - t0) / 1_000_000 + " ms, last "
+                                        + last[0]));
+        boolean done = waitUntil(Duration.ofSeconds(10), () -> !onGameThread(replay::playingPath));
+        double off = onGameThread(() -> player().getEyePosition().distanceTo(to));
+        report.check(
+                "replay: the path ends at its last keyframe",
+                done && off < 0.5,
+                String.format(java.util.Locale.ROOT, "%.2f blocks off", off));
+        onGameThread(() -> {
+            replay.roll(25);
+            replay.setLit(true);
+            return null;
+        });
+        sleep(Duration.ofMillis(300));
+        screenshot("replay-rolled-lit");
+        onGameThread(() -> {
+            replay.roll(0);
+            replay.setLit(false);
+            replay.openPlayers();
+            return null;
+        });
+        sleep(Duration.ofMillis(300));
+        String players = onGameThread(() -> minecraft.gui.screen() == null
+                ? "none"
+                : minecraft.gui.screen().getClass().getSimpleName());
+        report.check("replay: the player list opens", players.equals("ReplayPlayersScreen"), players);
+        screenshot("replay-players");
+        onGameThread(() -> {
+            minecraft.gui.setScreen(null);
+            return null;
+        });
+    }
+
+    private static java.util.Set<Path> replayFiles(Path folder) throws java.io.IOException {
+        java.util.Set<Path> files = new java.util.HashSet<>();
+        if (java.nio.file.Files.isDirectory(folder)) {
+            try (java.util.stream.Stream<Path> list = java.nio.file.Files.list(folder)) {
+                list.filter(p -> p.toString().endsWith(".ireplay")).forEach(files::add);
+            }
+        }
+        return files;
     }
 
     /** Creates and enters a new peaceful survival world from the smoke test's seed. */
@@ -1061,10 +1451,22 @@ public final class SmokeTest {
 
         schematicsSteps(system);
 
-        // Low Shield and 1.7 Animations: the hands without, then with.
+        // Short Items, Low Shield and 1.7 Animations: the hands without, then with.
         serverCommands("execute as @p at @s run tp @s ~ ~ ~ 180 10");
         sleep(Duration.ofMillis(500));
         screenshot("visual-hands-game");
+        // Short Items: the same hands, smaller.
+        incari.framework.Module shortItems = module(system, "shortswords");
+        onGameThread(() -> {
+            shortItems.setEnabled(true);
+            return null;
+        });
+        sleep(Duration.ofMillis(500));
+        screenshot("visual-hands-short");
+        onGameThread(() -> {
+            shortItems.setEnabled(false);
+            return null;
+        });
         incari.framework.Module lowShield = module(system, "lowshield");
         incari.framework.Module old = module(system, "oldanimations");
         onGameThread(() -> {
@@ -1115,6 +1517,51 @@ public final class SmokeTest {
             lowShield.setEnabled(false);
             old.setEnabled(false);
             crosshair.setEnabled(false);
+            return null;
+        });
+
+        // No Fog: the air's fog out at the render distance while on, the game's back after.
+        float airFog = onGameThread(() ->
+                minecraft.gameRenderer.gameRenderState().levelRenderState.cameraRenderState.fogData.environmentalStart);
+        incari.framework.Module noFog = module(system, "nofog");
+        onGameThread(() -> {
+            noFog.setEnabled(true);
+            return null;
+        });
+        sleep(Duration.ofMillis(500));
+        float liftedFog = onGameThread(() ->
+                minecraft.gameRenderer.gameRenderState().levelRenderState.cameraRenderState.fogData.environmentalStart);
+        screenshot("visual-nofog-on");
+        report.check("no fog lifts the air's fog", liftedFog > airFog + 16, airFog + " -> " + liftedFog);
+        onGameThread(() -> {
+            noFog.setEnabled(false);
+            return null;
+        });
+        sleep(Duration.ofMillis(500));
+        float backFog = onGameThread(() ->
+                minecraft.gameRenderer.gameRenderState().levelRenderState.cameraRenderState.fogData.environmentalStart);
+        report.check("no fog gives the air's fog back", backFog < liftedFog, String.valueOf(backFog));
+
+        // Motion Blur: a smear while turning, sharp when still.
+        incari.framework.Module blur = module(system, "motionblur");
+        onGameThread(() -> {
+            blur.setEnabled(true);
+            return null;
+        });
+        injector().focus();
+        sleep(Duration.ofMillis(300));
+        // The blur shows only in frames that turn: the shot is taken while the mouse still moves.
+        for (int i = 0; i < 12; i++) {
+            injector().look(40, 0);
+            sleep(Duration.ofMillis(8));
+            if (i == 6) {
+                screenshot("visual-motionblur-turning");
+            }
+        }
+        sleep(Duration.ofMillis(800));
+        screenshot("visual-motionblur-still");
+        onGameThread(() -> {
+            blur.setEnabled(false);
             return null;
         });
         sleep(Duration.ofMillis(500));
@@ -1313,6 +1760,11 @@ public final class SmokeTest {
         screens.put(
                 "multiplayer",
                 () -> new net.minecraft.client.gui.screens.multiplayer.JoinMultiplayerScreen(new TitleScreen()));
+        screens.put("import-world", () -> new incari.client.world.WorldImportScreen(new TitleScreen(), () -> {}));
+        // With no worlds the list opens Create New World, which then has Import World.
+        screens.put(
+                "worlds",
+                () -> new net.minecraft.client.gui.screens.worldselection.SelectWorldScreen(new TitleScreen()));
         screens.put(
                 "edit-server",
                 () -> new net.minecraft.client.gui.screens.ManageServerScreen(
@@ -1320,6 +1772,10 @@ public final class SmokeTest {
                         net.minecraft.network.chat.Component.literal("Edit Server Info"),
                         ok -> {},
                         new ServerData("Test", "ws://127.0.0.1:8801", ServerData.Type.OTHER)));
+        screens.put(
+                "direct-connect",
+                () -> new net.minecraft.client.gui.screens.DirectJoinServerScreen(
+                        new TitleScreen(), ok -> {}, new ServerData("", "", ServerData.Type.OTHER)));
         screens.put(
                 "wispcraft",
                 () -> incari.client.net.WispServers.screen(
@@ -1344,6 +1800,7 @@ public final class SmokeTest {
         screens.put("settings", () -> new incari.client.settings.IncariSettingsScreen(new TitleScreen()));
         screens.put("recorder", () -> new incari.client.recorder.RecorderScreen(new TitleScreen()));
         screens.put("edit-profile", () -> incari.client.profile.ProfileScreen.from(new TitleScreen()));
+        screens.put("microsoft-sign-in", () -> new incari.client.account.MicrosoftScreen(new TitleScreen()));
         screens.put("wardrobe-outfits", () -> incari.client.cosmetics.WardrobeScreen.showing(new TitleScreen(), null));
         screens.put(
                 "wardrobe-emotes",
@@ -1378,7 +1835,7 @@ public final class SmokeTest {
             constructor.setAccessible(true);
             return constructor.newInstance(
                     new TitleScreen(),
-                    "0.1.4",
+                    "0.2.1",
                     java.util.List.of(
                             "Buttons and text fit their boxes on small screens and at browser zoom.",
                             "The default GUI scale is one step smaller, so menus leave room for the game."));
@@ -1408,6 +1865,12 @@ public final class SmokeTest {
                 return null;
             });
             sleep(Duration.ofSeconds(2));
+            // Cyrillic from Incari's fallback under a smooth font, from the game's sheets under the pixel one.
+            boolean smoothCyrillic = onGameThread(() -> incari.client.ui.SmoothFont.draws('Ж'));
+            report.check(
+                    "font " + font[0] + " Cyrillic",
+                    smoothCyrillic == (font[1] != null),
+                    smoothCyrillic ? "drawn smooth" : "drawn by the game's pixel font");
             for (int[] size : LAYOUT_SIZES) {
                 if (!windowSize(size[0], size[1])) {
                     continue;
@@ -1461,6 +1924,165 @@ public final class SmokeTest {
         });
         Files.createDirectories(directory);
         Files.writeString(directory.resolve("layout.txt"), all.isEmpty() ? "No problems.\n" : all.toString());
+    }
+
+    /**
+     * Import World and Export on the world list ({@code WorldButtons}): a new world exported with the
+     * button, its zip imported as a second world, a file that holds none turned down; and the list's
+     * layout at each of {@link #LAYOUT_SIZES}.
+     */
+    private void worldsScenario() throws Exception {
+        waitForTitle();
+        takeControl();
+        newSurvivalWorld();
+        boolean loaded = waitUntil(Duration.ofMinutes(3), () -> inWorld() && player().tickCount > 20);
+        report.check("worlds: a world to export", loaded, loaded ? "" : stateDescription());
+        if (!loaded) {
+            return;
+        }
+        onGameThread(() -> {
+            minecraft.disconnectFromWorld(net.minecraft.client.multiplayer.ClientLevel.DEFAULT_QUIT_MESSAGE);
+            return null;
+        });
+        waitUntil(Duration.ofSeconds(30), () -> minecraft.level == null);
+        Path game = minecraft.gameDirectory.toPath();
+        java.util.Set<Path> zipsBefore = listed(game.resolve("exports"));
+        java.util.Set<Path> worldsBefore = listed(minecraft.getLevelSource().getBaseDir());
+
+        onGameThread(() -> {
+            minecraft.gui.setScreen(
+                    new net.minecraft.client.gui.screens.worldselection.SelectWorldScreen(new TitleScreen()));
+            return null;
+        });
+        boolean shown = waitUntil(Duration.ofSeconds(20), () -> worldList() != null && firstWorld() != null);
+        report.check("worlds: the list shows it", shown, stateDescription());
+        if (!shown) {
+            return;
+        }
+        sleep(Duration.ofMillis(300));
+        report.check("worlds: Export is off with none selected", !buttonActive("Export"), "");
+        onGameThread(() -> {
+            java.util.Objects.requireNonNull(worldList()).setSelected(firstWorld());
+            return null;
+        });
+        sleep(Duration.ofMillis(300));
+        report.check("worlds: Export is on for the selected one", buttonActive("Export"), "");
+        for (int[] size : LAYOUT_SIZES) {
+            if (!windowSize(size[0], size[1])) {
+                continue;
+            }
+            guiScale(size[2]);
+            java.util.List<String> problems = onGameThread(
+                    () -> LayoutCheck.problems(minecraft, java.util.Objects.requireNonNull(minecraft.gui.screen())));
+            report.check(
+                    "worlds: list layout at " + size[0] + "x" + size[1] + "/" + size[2],
+                    problems.isEmpty(),
+                    String.join("; ", problems));
+            screenshot("worlds-list-" + size[0] + "x" + size[1]);
+        }
+        onGameThread(() -> {
+            java.util.Objects.requireNonNull(worldList()).setSelected(firstWorld());
+            return null;
+        });
+        sleep(Duration.ofMillis(300));
+
+        clickButton("Export");
+        boolean back = waitUntil(
+                Duration.ofMinutes(1),
+                () -> worldList() != null && listed(game.resolve("exports")).size() > zipsBefore.size());
+        java.util.Set<Path> zips = listed(game.resolve("exports"));
+        zips.removeAll(zipsBefore);
+        report.check("worlds: exported, and back on the list", back && zips.size() == 1, zips.toString());
+        if (zips.size() != 1) {
+            return;
+        }
+        Path zip = zips.iterator().next();
+
+        clickButton("Import World");
+        boolean open = waitUntil(
+                Duration.ofSeconds(5), () -> minecraft.gui.screen() instanceof incari.client.world.WorldImportScreen);
+        report.check("worlds: Import World opens", open, stateDescription());
+        Path notWorld = Files.writeString(directory.resolve("notes.txt"), "no world here");
+        dropOnScreen(notWorld);
+        sleep(Duration.ofSeconds(1));
+        screenshot("worlds-import-refused");
+        report.check(
+                "worlds: a file with no world leaves the screen open",
+                onGameThread(() -> minecraft.gui.screen() instanceof incari.client.world.WorldImportScreen)
+                        && listed(minecraft.getLevelSource().getBaseDir()).equals(worldsBefore),
+                stateDescription());
+        dropOnScreen(zip);
+        boolean imported = waitUntil(
+                Duration.ofMinutes(1),
+                () -> worldList() != null
+                        && listed(minecraft.getLevelSource().getBaseDir()).size() == worldsBefore.size() + 1);
+        report.check("worlds: imported, and back on the list", imported, stateDescription());
+        sleep(Duration.ofSeconds(1));
+        screenshot("worlds-imported");
+        long rows = onGameThread(() -> java.util.Objects.requireNonNull(worldList()).children().stream()
+                .filter(
+                        net.minecraft.client.gui.screens.worldselection.WorldSelectionList.WorldListEntry.class
+                                ::isInstance)
+                .count());
+        report.check("worlds: the list has the new world", rows == worldsBefore.size() + 1, rows + " rows");
+    }
+
+    private void dropOnScreen(Path file) {
+        onGameThread(() -> {
+            java.util.Objects.requireNonNull(minecraft.gui.screen()).onFilesDrop(java.util.List.of(file));
+            return null;
+        });
+    }
+
+    private static java.util.Set<Path> listed(Path folder) {
+        if (!Files.isDirectory(folder)) {
+            return new java.util.HashSet<>();
+        }
+        try (java.util.stream.Stream<Path> files = Files.list(folder)) {
+            return new java.util.HashSet<>(files.toList());
+        } catch (java.io.IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        }
+    }
+
+    /** The world list on the screen shown, if it's the one shown. Game thread. */
+    private net.minecraft.client.gui.screens.worldselection.@Nullable WorldSelectionList worldList() {
+        Screen screen = minecraft.gui.screen();
+        if (screen != null) {
+            for (var child : screen.children()) {
+                if (child instanceof net.minecraft.client.gui.screens.worldselection.WorldSelectionList list) {
+                    return list;
+                }
+            }
+        }
+        return null;
+    }
+
+    private net.minecraft.client.gui.screens.worldselection.WorldSelectionList.@Nullable WorldListEntry firstWorld() {
+        var list = worldList();
+        if (list != null) {
+            for (var entry : list.children()) {
+                if (entry
+                        instanceof
+                        net.minecraft.client.gui.screens.worldselection.WorldSelectionList.WorldListEntry world) {
+                    return world;
+                }
+            }
+        }
+        return null;
+    }
+
+    private boolean buttonActive(String label) {
+        return onGameThread(() -> {
+            for (var child :
+                    java.util.Objects.requireNonNull(minecraft.gui.screen()).children()) {
+                if (child instanceof AbstractWidget widget
+                        && widget.getMessage().getString().equals(label)) {
+                    return widget.active;
+                }
+            }
+            return false;
+        });
     }
 
     /**
@@ -1722,13 +2344,13 @@ public final class SmokeTest {
                 "execute as @p at @s run tp @s ~ ~ ~ 0 60");
         sleep(Duration.ofSeconds(2));
         screenshot("cosmetics-outline-glint");
-        // Painted, it's Incari's own reloadable texture in the game's slot, not the game's SimpleTexture.
-        boolean tinted = onGameThread(() -> minecraft
-                .getTextureManager()
-                .getTexture(net.minecraft.client.renderer.feature.ItemFeatureRenderer.ENCHANTED_GLINT_ITEM)
-                .getClass()
-                .getSimpleName()
-                .equals("TintedGlint"));
+        // Painted, Incari's tinting provider loads the game's slot (the manager hands out its texture).
+        boolean tinted = onGameThread(() -> incari.client.modules.ModuleEffects.glintTinted()
+                && minecraft
+                                .getTextureManager()
+                                .getTexture(
+                                        net.minecraft.client.renderer.feature.ItemFeatureRenderer.ENCHANTED_GLINT_ITEM)
+                        != null);
         report.check("Enchant Glint paints the glint", tinted, "");
         java.util.concurrent.atomic.AtomicInteger kills = new java.util.concurrent.atomic.AtomicInteger();
         incari.framework.event.KillListener killProbe = kills::incrementAndGet;
@@ -1761,11 +2383,7 @@ public final class SmokeTest {
             effects.setEnabled(false);
             return null;
         });
-        boolean restored = onGameThread(() -> minecraft
-                        .getTextureManager()
-                        .getTexture(net.minecraft.client.renderer.feature.ItemFeatureRenderer.ENCHANTED_GLINT_ITEM)
-                        .getClass()
-                == net.minecraft.client.renderer.texture.SimpleTexture.class);
+        boolean restored = onGameThread(() -> !incari.client.modules.ModuleEffects.glintTinted());
         report.check("the game's glint comes back", restored, "");
 
         // The ways in from a world: the pause menu and the module menu.
@@ -1896,7 +2514,8 @@ public final class SmokeTest {
             sleep(Duration.ofMillis(300));
             injector().moveTo(x + 1, y);
             sleep(Duration.ofMillis(500));
-            String mouse = onGameThread(() -> minecraft.mouseHandler.xpos() + "," + minecraft.mouseHandler.ypos()
+            String mouse = onGameThread(() -> minecraft.mouseHandler.getScaledXPos(minecraft.getWindow()) + ","
+                    + minecraft.mouseHandler.getScaledYPos(minecraft.getWindow())
                     + " grabbed " + minecraft.mouseHandler.isMouseGrabbed() + " window "
                     + minecraft.getWindow().getScreenWidth() + "x"
                     + minecraft.getWindow().getScreenHeight());
@@ -2326,8 +2945,13 @@ public final class SmokeTest {
                 throw new IllegalStateException("No integrated server");
             }
             server.submit(() -> {
+                        // Null before the server has a level to respawn in (26.4).
+                        CommandSourceStack source = server.createCommandSourceStack();
+                        if (source == null) {
+                            throw new IllegalStateException("The integrated server has no level yet");
+                        }
                         for (String command : commands) {
-                            server.getCommands().performPrefixedCommand(server.createCommandSourceStack(), command);
+                            server.getCommands().performPrefixedCommand(source, command);
                         }
                     })
                     .get(30, TimeUnit.SECONDS);
@@ -2344,6 +2968,26 @@ public final class SmokeTest {
      */
     private void hudEditorScenario() throws Exception {
         waitForTitle();
+        // From the title screen in Potato: the menus' photo every frame, no kept blur (a kept blur
+        // of the empty screen flashed black between refreshes).
+        onGameThread(() -> {
+            incari.client.ui.Look.set(incari.client.ui.GuiPreset.POTATO);
+            incari.client.modules.IncariModules.openHudEditor(minecraft.gui.screen());
+            return null;
+        });
+        sleep(Duration.ofSeconds(1));
+        int titleRefreshes = incari.client.gui.BackdropCache.refreshes();
+        sleep(Duration.ofMillis(1500));
+        titleRefreshes = incari.client.gui.BackdropCache.refreshes() - titleRefreshes;
+        screenshot("hudeditor-title-a");
+        sleep(Duration.ofMillis(37));
+        screenshot("hudeditor-title-b");
+        report.check("hud editor from the title keeps no backdrop", titleRefreshes == 0, titleRefreshes + " refreshes");
+        onGameThread(() -> {
+            minecraft.gui.setScreen(new net.minecraft.client.gui.screens.TitleScreen());
+            return null;
+        });
+        sleep(Duration.ofMillis(500));
         newSurvivalWorld();
         boolean loaded = waitUntil(Duration.ofMinutes(3), () -> inWorld() && player().tickCount > 60);
         report.check("singleplayer world", loaded, loaded ? "" : stateDescription());
@@ -2730,6 +3374,8 @@ public final class SmokeTest {
             } else {
                 injector().focus();
                 sleep(Duration.ofSeconds(2));
+                connectionDetails();
+                return;
             }
             injector().tap(41, 0x1B); // Escape
             waitUntil(Duration.ofSeconds(3), () -> minecraft.gui.screen() instanceof PauseScreen);
@@ -2740,6 +3386,36 @@ public final class SmokeTest {
                             Duration.ofMinutes(1), () -> minecraft.level == null && minecraft.getConnection() == null),
                     "left the server cleanly");
             sleep(Duration.ofSeconds(2));
+        }
+    }
+
+    /**
+     * Kicked by the server: the disconnection screen offers Connection Details, which shows how the
+     * connection went and returns to it.
+     */
+    private void connectionDetails() {
+        // By name: before 1.13, /kick takes no selector.
+        command("kick " + minecraft.getUser().getName() + " Connection details check");
+        boolean disconnected =
+                waitUntil(Duration.ofSeconds(30), () -> minecraft.gui.screen() instanceof DisconnectedScreen);
+        report.check("kicked", disconnected, stateDescription());
+        if (!disconnected) {
+            return;
+        }
+        sleep(Duration.ofSeconds(1));
+        screenshot("server-disconnected");
+        clickButton("Connection Details");
+        boolean shown =
+                waitUntil(Duration.ofSeconds(5), () -> minecraft.gui.screen() instanceof ConnectionDetailsScreen);
+        sleep(Duration.ofSeconds(1));
+        screenshot("server-connection-details");
+        report.check("connection details", shown, stateDescription());
+        if (shown) {
+            clickButton("gui.back");
+            report.check(
+                    "connection details back",
+                    waitUntil(Duration.ofSeconds(5), () -> minecraft.gui.screen() instanceof DisconnectedScreen),
+                    stateDescription());
         }
     }
 
@@ -3684,12 +4360,12 @@ public final class SmokeTest {
         if (!texture.getNamespace().equals("incari")) {
             return null;
         }
-        var loaded = minecraft.getTextureManager().getTexture(texture);
-        if (!(loaded instanceof net.minecraft.client.renderer.texture.DynamicTexture dynamic)
-                || dynamic.getPixels() == null) {
+        var loaded = incari.client.render.ImageTexture.registered(texture);
+        var pixels = loaded == null ? null : loaded.getPixels();
+        if (pixels == null) {
             return "(no pixels)";
         }
-        return "#" + Integer.toHexString(dynamic.getPixels().getPixel(x, y));
+        return "#" + Integer.toHexString(pixels.getPixel(x, y));
     }
 
     /** Whether the last join translates through Via (the server speaks another version). */
@@ -3724,7 +4400,9 @@ public final class SmokeTest {
         report.check(
                 "server list ping to " + address,
                 answered,
-                answered ? "motd '" + data.motd.getString() + "', " + data.ping + " ms" : "no status reply");
+                answered
+                        ? "motd '" + (data.motd == null ? "" : data.motd.getString()) + "', " + data.ping + " ms"
+                        : "no status reply");
         pinger.removeAll();
     }
 
@@ -3744,6 +4422,8 @@ public final class SmokeTest {
     /** The dedicated server's list entry: through the Wisp proxy {@code -Pincari.wisp} names, if any. */
     private static ServerData smokeServerData(String address) {
         ServerData data = new ServerData("Incari smoke server", address, ServerData.Type.OTHER);
+        // Via on: the smoke servers run other versions too (ADR 0071).
+        data.incariVersion = incari.client.net.ServerVersions.AUTO;
         String wisp = System.getProperty("incari.smoke.wisp");
         if (wisp != null) {
             data.incariWisp = new incari.client.net.WispChoice(true, wisp);
@@ -4001,10 +4681,120 @@ public final class SmokeTest {
         serverCommands("execute as @p at @s run setblock ~-3 ~ ~-14 minecraft:gold_block");
         sleep(Duration.ofSeconds(1));
         screenshot("visual-schematics-built");
+        schematicToolSteps(schematics, folder);
         onGameThread(() -> {
             schematics.setEnabled(false);
             return null;
         });
+    }
+
+    /**
+     * Schematics' tool: the igloo just built, its corners picked with real clicks (which mustn't break
+     * them), saved, loaded again and turned and pushed with the mouse. The player stands 3 east and 14
+     * south of its lowest corner.
+     */
+    private void schematicToolSteps(incari.framework.Module schematics, Path folder) throws Exception {
+        Path file = folder.resolve("My build.litematic");
+        Files.deleteIfExists(file);
+        onGameThread(() -> {
+            ((incari.framework.setting.ActionSetting) java.util.Objects.requireNonNull(
+                            schematics.settings().get("unload")))
+                    .run();
+            ((incari.framework.setting.ActionSetting) java.util.Objects.requireNonNull(
+                            schematics.settings().get("select")))
+                    .run();
+            return null;
+        });
+        // Two gold blocks around the igloo, in sight past its corners. "Anchored eyes": aimed from there.
+        serverCommands(
+                "gamemode creative @p",
+                "execute as @p at @s run setblock ~-4 ~ ~-6 minecraft:gold_block",
+                "execute as @p at @s run setblock ~4 ~6 ~-15 minecraft:gold_block",
+                "execute as @p at @s anchored eyes run tp @s ~ ~ ~ facing ~-4 ~0.5 ~-6");
+        sleep(Duration.ofMillis(800));
+        net.minecraft.core.BlockPos feet = onGameThread(
+                () -> java.util.Objects.requireNonNull(minecraft.player).blockPosition());
+        net.minecraft.core.BlockPos first = onGameThread(this::lookedAt);
+        clickMouse(1);
+        serverCommands("execute as @p at @s anchored eyes run tp @s ~ ~ ~ facing ~4 ~6.5 ~-15");
+        sleep(Duration.ofMillis(800));
+        net.minecraft.core.BlockPos second = onGameThread(this::lookedAt);
+        clickMouse(3);
+        sleep(Duration.ofMillis(400));
+        screenshot("visual-schematics-tool-select");
+        report.check(
+                "the gold blocks are in view",
+                first.equals(feet.offset(-4, 0, -6)) && second.equals(feet.offset(4, 6, -15)),
+                first.subtract(feet) + " and " + second.subtract(feet));
+        report.check(
+                "the tool's clicks break nothing",
+                onGameThread(() -> {
+                    var level = java.util.Objects.requireNonNull(minecraft.level);
+                    return level.getBlockState(first).is(net.minecraft.world.level.block.Blocks.GOLD_BLOCK)
+                            && level.getBlockState(second).is(net.minecraft.world.level.block.Blocks.GOLD_BLOCK);
+                }),
+                "");
+        injector().key(5, 'b', true);
+        injector().key(5, 'b', false);
+        boolean asked = waitUntil(
+                Duration.ofSeconds(5),
+                () -> onGameThread(() -> minecraft.gui.screen() instanceof incari.client.modules.TextEntryScreen));
+        report.check("the tool's key asks for the file's name", asked, stateDescription());
+        screenshot("visual-schematics-tool-name");
+        clickNested("Done");
+        report.check(
+                "the picked area is saved as a file",
+                waitUntil(Duration.ofSeconds(8), () -> file.toFile().length() > 200),
+                file.toFile().length() + " bytes");
+
+        serverCommands("execute as @p at @s run tp @s ~ ~ ~ 180 10");
+        sleep(Duration.ofMillis(500));
+        onGameThread(() -> {
+            ((incari.framework.setting.ActionSetting) java.util.Objects.requireNonNull(
+                            schematics.settings().get("choose")))
+                    .run();
+            return null;
+        });
+        sleep(Duration.ofMillis(500));
+        clickNested("Load"); // the newest: the one just saved
+        waitUntil(Duration.ofSeconds(5), () -> onGameThread(() -> minecraft.gui.screen() == null));
+        injector().key(5, 'b', true);
+        injector().key(5, 'b', false);
+        sleep(Duration.ofMillis(200));
+        injector().key(225, 0x400000E1, true); // left shift: sneak
+        sleep(Duration.ofMillis(200));
+        clickMouse(3);
+        injector().key(225, 0x400000E1, false);
+        sleep(Duration.ofMillis(200));
+        for (int i = 0; i < 6; i++) {
+            clickMouse(3);
+        }
+        boolean drawn =
+                waitUntil(Duration.ofSeconds(5), () -> onGameThread(incari.client.modules.ModuleGhosts::quads) > 200);
+        report.check(
+                "the saved file loads and draws as ghosts",
+                drawn,
+                onGameThread(incari.client.modules.ModuleGhosts::quads) + " quads");
+        sleep(Duration.ofMillis(500));
+        screenshot("visual-schematics-tool-move");
+        injector().key(5, 'b', true);
+        injector().key(5, 'b', false);
+        sleep(Duration.ofMillis(200));
+    }
+
+    private void clickMouse(int button) throws Exception {
+        injector().mouseButton(button, true);
+        sleep(Duration.ofMillis(60));
+        injector().mouseButton(button, false);
+        sleep(Duration.ofMillis(120));
+    }
+
+    /** The block the player looks at, well past their reach. */
+    private net.minecraft.core.BlockPos lookedAt() {
+        var player = java.util.Objects.requireNonNull(minecraft.player);
+        return player.pick(96, 1.0F, false) instanceof net.minecraft.world.phys.BlockHitResult hit
+                ? hit.getBlockPos().immutable()
+                : net.minecraft.core.BlockPos.ZERO;
     }
 
     /**
@@ -4150,7 +4940,11 @@ public final class SmokeTest {
     }
 
     private void sound() {
-        String channels = onGameThread(() -> minecraft.getSoundManager().getChannelDebugString());
+        String channels = onGameThread(() -> {
+            var fact = new net.minecraft.client.gui.components.debug.DebugFact();
+            minecraft.getSoundManager().fillChannelDebug(fact);
+            return fact.result().getString(Integer.MAX_VALUE);
+        });
         report.check("sound engine", !channels.isBlank(), channels);
     }
 
@@ -4182,7 +4976,9 @@ public final class SmokeTest {
         report.check(
                 "server list ping over the platform transport",
                 answered,
-                answered ? "motd '" + data.motd.getString() + "', " + data.ping + " ms" : "no status reply");
+                answered
+                        ? "motd '" + (data.motd == null ? "" : data.motd.getString()) + "', " + data.ping + " ms"
+                        : "no status reply");
         pinger.removeAll();
 
         if (waitForJoinSeconds > 0) {

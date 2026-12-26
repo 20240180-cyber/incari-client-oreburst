@@ -17,6 +17,7 @@ import incari.framework.game.GameOption;
 import incari.framework.game.GamePart;
 import incari.framework.game.Hitboxes;
 import incari.framework.game.ItemView;
+import incari.framework.game.NoRender;
 import incari.framework.game.Perspective;
 import incari.framework.game.PlayerView;
 import incari.framework.game.Weather;
@@ -354,6 +355,45 @@ public final class TestGame implements KeyInput, Game {
         }
     }
 
+    /** The files modules saved ({@link Game#saveFile}), by {@code folder/name}. */
+    public final Map<String, byte[]> saved = new HashMap<>();
+
+    /** Whether saving a file works. */
+    public boolean canSave = true;
+
+    @Override
+    public @Nullable String saveFile(String folder, String fileName, byte[] bytes) {
+        if (!canSave) {
+            return null;
+        }
+        saved.put(folder + "/" + fileName, bytes);
+        return fileName;
+    }
+
+    @Override
+    public void closeScreen() {
+        screens.add("close");
+    }
+
+    /** The block the player looks at ({@link Game#lookingAt}); null for none. */
+    public int @Nullable [] lookingAt;
+
+    @Override
+    public boolean lookingAt(int range, int[] block) {
+        int[] at = lookingAt;
+        if (at == null) {
+            return false;
+        }
+        System.arraycopy(at, 0, block, 0, 3);
+        return true;
+    }
+
+    /** The key as the config writes it: {@code keyboard:5}. */
+    @Override
+    public String keyName(Key key) {
+        return key.encode();
+    }
+
     @Override
     public void askText(String title, String prompt, String initial, java.util.function.Consumer<String> entered) {
         screens.add("ask:" + title);
@@ -416,6 +456,23 @@ public final class TestGame implements KeyInput, Game {
     /** The brightness a module last asked for ({@link Game#overrideBrightness}): 0 for the game's. */
     public float brightness;
 
+    /** Replays as modules see them ({@link Game#replay}). */
+    public final TestReplay replay = new TestReplay();
+
+    @Override
+    public incari.framework.game.Replay replay() {
+        return replay;
+    }
+
+    /** Whether a module last asked for no fog ({@link Game#noFog}). */
+    public boolean noFog;
+
+    /** The motion blur a module last asked for ({@link Game#motionBlur}): 0 for none. */
+    public float motionBlur;
+
+    /** The pack skies' brightness a module last asked for ({@link Game#showPackSkies}): 0 for none. */
+    public float packSkies;
+
     /** The block outline a module last asked for ({@link Game#overrideBlockOutline}): 0 for the game's. */
     public int outlineColor;
 
@@ -427,6 +484,14 @@ public final class TestGame implements KeyInput, Game {
 
     /** The hitboxes a module last asked for ({@link Game#overrideHitboxes}); null for none. */
     public @Nullable Hitboxes hitboxes;
+
+    /** What a module last asked the world to leave out ({@link Game#overrideNoRender}); null for nothing. */
+    public @Nullable NoRender noRender;
+
+    /** What a module last asked the client to break at once ({@link Game#predictBreaks}). */
+    public boolean predictCrystals;
+
+    public boolean predictAnchors;
 
     /** The hurt tint a module last asked for, and how strong in percent; strength 0 for the game's. */
     public int hitColor;
@@ -459,6 +524,21 @@ public final class TestGame implements KeyInput, Game {
     }
 
     @Override
+    public void noFog(boolean on) {
+        noFog = on;
+    }
+
+    @Override
+    public void motionBlur(float strength) {
+        motionBlur = strength;
+    }
+
+    @Override
+    public void showPackSkies(float brightness) {
+        packSkies = brightness;
+    }
+
+    @Override
     public void overrideBlockOutline(int argb, float width, int fillArgb) {
         outlineColor = argb;
         outlineWidth = width;
@@ -468,6 +548,17 @@ public final class TestGame implements KeyInput, Game {
     @Override
     public void overrideHitboxes(@Nullable Hitboxes hitboxes) {
         this.hitboxes = hitboxes;
+    }
+
+    @Override
+    public void overrideNoRender(@Nullable NoRender noRender) {
+        this.noRender = noRender;
+    }
+
+    @Override
+    public void predictBreaks(boolean crystals, boolean anchors) {
+        predictCrystals = crystals;
+        predictAnchors = anchors;
     }
 
     @Override
@@ -503,6 +594,18 @@ public final class TestGame implements KeyInput, Game {
         effectSound = sound;
     }
 
+    /**
+     * Fires the slot sweep event for a left-button press ({@code press}) or a drag over a container
+     * screen, and returns what the listeners said.
+     */
+    public incari.framework.event.SlotSweep slotSweep(
+            boolean press, boolean shiftDown, boolean carrying, int slot, boolean slotHasItem) {
+        incari.framework.event.SlotSweep sweep = new incari.framework.event.SlotSweep();
+        sweep.reset(press, shiftDown, carrying, slot, slotHasItem);
+        system.events().fireSlotSweep(sweep);
+        return sweep;
+    }
+
     /** Fires the kill event, as the game does when something the player hit dies. */
     public void kill() {
         system.events().fireKill();
@@ -511,6 +614,20 @@ public final class TestGame implements KeyInput, Game {
     /** Fires the click event as the game does for a press of {@code button} over the world. */
     public void click(int button) {
         system.events().fireClick(button);
+    }
+
+    /**
+     * Presses {@code button} over the world as the game does: the tool click event, then the click
+     * event if no tool took it.
+     *
+     * @return whether a tool took it
+     */
+    public boolean toolClick(int button) {
+        if (system.events().fireToolClick(button)) {
+            return true;
+        }
+        click(button);
+        return false;
     }
 
     /** Fires the attack event as the game does for a hit {@code reach} blocks away. */

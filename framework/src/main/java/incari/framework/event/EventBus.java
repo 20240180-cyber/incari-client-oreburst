@@ -180,7 +180,26 @@ public final class EventBus {
         }
     }
 
-        /** Fires {@link Events#BLOCK_CLICK}. */
+    /**
+     * Fires {@link Events#TOOL_CLICK}, up to the first listener that takes the press.
+     *
+     * @return whether one did
+     */
+    public boolean fireToolClick(int button) {
+        Object[] list = lists[Events.TOOL_CLICK.index];
+        for (int i = 0; i < list.length; i += 2) {
+            try {
+                if (((ToolClickListener) list[i + 1]).onToolClick(button)) {
+                    return true;
+                }
+            } catch (RuntimeException e) {
+                failures.failed(list[i], Events.TOOL_CLICK, e);
+            }
+        }
+        return false;
+    }
+
+    /** Fires {@link Events#BLOCK_CLICK}. */
     public void fireBlockClick(BlockClick click) {
         Object[] list = lists[Events.BLOCK_CLICK.index];
         for (int i = 0; i < list.length; i += 2) {
@@ -191,7 +210,6 @@ public final class EventBus {
             }
         }
     }
-        
     /** Fires {@link Events#ATTACK}. */
     public void fireAttack(double reach) {
         Object[] list = lists[Events.ATTACK.index];
@@ -284,6 +302,18 @@ public final class EventBus {
                 ((KillListener) list[i + 1]).onKill();
             } catch (RuntimeException e) {
                 failures.failed(list[i], Events.KILL, e);
+            }
+        }
+    }
+
+    /** Fires {@link Events#SLOT_SWEEP}. */
+    public void fireSlotSweep(SlotSweep sweep) {
+        Object[] list = lists[Events.SLOT_SWEEP.index];
+        for (int i = 0; i < list.length; i += 2) {
+            try {
+                ((SlotSweepListener) list[i + 1]).onSlotSweep(sweep);
+            } catch (RuntimeException e) {
+                failures.failed(list[i], Events.SLOT_SWEEP, e);
             }
         }
     }

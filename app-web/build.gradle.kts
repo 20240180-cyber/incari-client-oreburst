@@ -164,7 +164,12 @@ tasks.register<JavaExec>("teavm") {
     classpath = webbuildTool
     mainClass = "incari.tools.webbuild.Main"
     javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) }
-    maxHeapSize = "20g"
+    // -Pteavm.heap=<size> where 20g isn't enough (26.4-snapshot-10 needed more).
+    maxHeapSize = providers.gradleProperty("teavm.heap").getOrElse("20g")
+    // -Pteavm.heapDump: a heap dump in build/ if the compile runs out of memory, to see what filled it.
+    if (providers.gradleProperty("teavm.heapDump").isPresent) {
+        jvmArgs("-XX:+HeapDumpOnOutOfMemoryError", "-XX:HeapDumpPath=${layout.buildDirectory.get().asFile}/teavm-oom.hprof")
+    }
     val libraries = repoRoot.dir("work/cache/libraries").asFile
     // Incari's classes and the game as :client compiled it; the tool adds the Mojang libraries
     // tools/survey/rules.txt keeps. Mojang's other jars (LWJGL, JNA...) stay out on purpose.
@@ -354,6 +359,10 @@ val buildFiles: List<String> = run {
         "incari.pack=${pageDir.get().file("incari.pack").asFile}"
 }
 
+// The experimental Rust build (ADR 0068): Horizon's browser port, its own page and files, which
+// `./incari build` writes here (tools/build Horizon). Offered when it's there.
+val rustDir = layout.buildDirectory.dir("rust").get().asFile
+
 tasks.register<JavaExec>("buildManifest") {
     group = "build"
     description = "Writes build/page/build.json: the build's files with their sizes and hashes."
@@ -367,11 +376,12 @@ tasks.register<JavaExec>("buildManifest") {
     val out = pageDir.get().file("build.json").asFile
     val version = minecraftVersion.get()
     val files = buildFiles
+    val rust = rustDir
     // Always: it hashes whatever build is there, which Gradle doesn't track between the tasks.
     outputs.upToDateWhen { false }
     outputs.file(out)
     argumentProviders.add(CommandLineArgumentProvider {
-        listOf("--out", out.path, "--game", version) + files.flatMap { listOf("--file", it) }
+        listOf("--out", out.path, "--game", version, "--rust", rust.path) + files.flatMap { listOf("--file", it) }
     })
 }
 
@@ -389,7 +399,8 @@ fun pageServerArgs(experiment: Boolean): List<String> {
             "--file", "mesher.wasm-runtime.js=${mesherOutput.get().file("mesher.wasm-runtime.js").asFile}",
             "--file", "build.json=${pageDir.get().file("build.json").asFile}",
             "--file", "incari.pack=${pageDir.get().file("incari.pack").asFile}") +
-            gameModuleFiles.flatMap { listOf("--file", it) })
+            gameModuleFiles.flatMap { listOf("--file", it) } +
+            listOf("--dir", "rust=${rustDir.path}"))
 }
 
 tasks.register<JavaExec>("serve") {
@@ -417,7 +428,8 @@ tasks.register<JavaExec>("serve") {
 // web server can serve (tools/webbuild WebFolder, ADR 0028), with its own build.json, an .htaccess and
 // a README.txt that says it must not be shared. `./incari build` runs it. Options: `-Pweb.out=<dir>`
 // (default build/web/), `-Pweb.builds=fast,compatible` (the builds to put in, both by default; ADR
-// 0036: each must be compiled, Fast with -Pteavm.fast, and both release builds), `-Pweb.noSounds`
+// 0036: each must be compiled, Fast with -Pteavm.fast, and both release builds; `rust` adds
+// build/rust/, ADR 0068), `-Pweb.noSounds`
 // (leave the asset index out: ~460 MB of sounds, languages and the Unicode font), `-Pweb.skipBuild` (compile nothing first; otherwise the one
 // build -Pteavm.fast picks is compiled). It holds Mojang's code and files: never published.
 tasks.register<JavaExec>("webFolder") {
@@ -434,7 +446,11 @@ tasks.register<JavaExec>("webFolder") {
         .orElse(layout.buildDirectory.dir("web").get().asFile.path)
     val builds = providers.gradleProperty("web.builds").orElse("fast,compatible").get()
         .split(",").map { it.trim() }.filter { it.isNotEmpty() }
-    builds.forEach { require(it == "fast" || it == "compatible") { "-Pweb.builds takes fast, compatible or both, not '$it'" } }
+    builds.forEach {
+        require(it == "fast" || it == "compatible" || it == "rust") {
+            "-Pweb.builds takes fast, compatible and rust, not '$it'"
+        }
+    }
     val sounds = !providers.gradleProperty("web.noSounds").isPresent
     val soundFiles = when {
         providers.gradleProperty("web.noSoundFiles").isPresent -> "no"
@@ -450,6 +466,7 @@ tasks.register<JavaExec>("webFolder") {
     val compatible = layout.buildDirectory.dir("teavm").get().asFile
     val fast = layout.buildDirectory.dir("teavm-fast").get().asFile
     val mesher = mesherOutput.get().asFile
+    val rust = rustDir
     val page = layout.projectDirectory.file("src/main/web/index.html").asFile
     val scripts = pageDir.get().dir("scripts").asFile
     val pack = pageDir.get().file("incari.pack").asFile
@@ -466,6 +483,7 @@ tasks.register<JavaExec>("webFolder") {
             "--client-jar", jar,
         ) + (if ("fast" in builds) listOf("--fast", fast.path) else emptyList()) +
             (if ("compatible" in builds) listOf("--compatible", compatible.path) else emptyList()) +
+            (if ("rust" in builds) listOf("--rust", rust.path) else emptyList()) +
             (if (sounds && assets.size == 2) listOf("--asset-index", assets[0], "--asset-objects", assets[1])
                 else emptyList()) +
             listOf("--sound-files", soundFiles)
@@ -670,11 +688,17 @@ tasks.register<JavaExec>("benchmark") {
     // `-Pbenchmark.gcTrace`: each scenario's collector events, phases included, in time order
     // (build/benchmark/<scenario>-<n>.gc.txt; ADR 0027).
     val gcTrace = providers.gradleProperty("benchmark.gcTrace").isPresent
+    // `-Pbenchmark.noTrace`: no trace while measuring (no GC figures), so the frames are free of the
+    // tracer's own work in each collection.
+    val noTrace = providers.gradleProperty("benchmark.noTrace").isPresent
     // `-Pbenchmark.profile`: a CPU profile of each measured stretch, build/benchmark/<scenario>-<n>.cpuprofile.
     val profile = providers.gradleProperty("benchmark.profile").isPresent
     // `-Pbenchmark.heapProfile`: the heap sampler's live objects at the title screen and after each
     // scenario, build/benchmark/<name>.heapprofile.
     val heapProfile = providers.gradleProperty("benchmark.heapProfile").isPresent
+    // `-Pbenchmark.heapProfile=allocations`: each scenario's every allocation instead, garbage too
+    // (what makes its collections), sampled from the scenario's start.
+    val heapAllocations = providers.gradleProperty("benchmark.heapProfile").orNull == "allocations"
     // `-Pbenchmark.heapSnapshot`: heap snapshots at the same points, with their sizes by type.
     val heapSnapshot = providers.gradleProperty("benchmark.heapSnapshot").isPresent
     // `-Pbenchmark.desktopJfr`: the desktop game plays the scenarios instead of the page, each
@@ -725,13 +749,14 @@ tasks.register<JavaExec>("benchmark") {
             (if (query.isPresent) listOf("--query", query.get()) else emptyList()) +
             (if (headed) listOf("--headed") else emptyList()) +
             (if (profile) listOf("--profile") else emptyList()) +
-            (if (heapProfile) listOf("--heap-profile") else emptyList()) +
+            (if (heapProfile) listOf(if (heapAllocations) "--heap-allocations" else "--heap-profile") else emptyList()) +
             (if (heapSnapshot) listOf("--heap-snapshot") else emptyList()) +
             (if (desktopJfr) listOf("--desktop-launch", desktopLaunch.get().asFile.path) else emptyList()) +
             (if (connect.isPresent) listOf("--connect", connect.get()) else emptyList()) +
             (if (pageHost.isPresent) listOf("--page-host", pageHost.get()) else emptyList()) +
             (if (cpuThrottle.isPresent) listOf("--cpu-throttle", cpuThrottle.get()) else emptyList()) +
             (if (gcTrace) listOf("--gc-trace") else emptyList()) +
+            (if (noTrace) listOf("--no-trace") else emptyList()) +
             (if (singleplayer) listOf("--singleplayer") else emptyList())
     })
 }

@@ -1,0 +1,47 @@
+# Incari's Hit & Kill Effects (features/hiteffects) for the Rust build (ADR 0068, 0069). Hooks by
+# name where Horizon's catalog has the hook point, by function for the fork's own. Its settings are
+# the client's (rust/mods/incari), shown in the module menu.
+[mod]
+id = "incari_hiteffects"
+version = "0.1.0"
+priority = 100
+
+[[module]]
+id = "runtime"
+file = "crates/horizon-client/src/game.rs"
+name = "incari_hiteffects"
+source = "runtime.rs"
+
+[[injection]]
+id = "attacked"
+# player_attacked is the fork's own hook point, not in Horizon's catalog: targeted by function.
+target = "horizon_client::game::native_hooks::player_attacked::Game<'_>::native_player_attacked"
+kind = "HEAD"
+helper = "attacked.rs"
+bindings = [
+  { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
+  { name = "entity", ty = "u32", value = "entity" },
+  { name = "pos", ty = "[f64; 3]", value = "pos" },
+]
+
+[[injection]]
+id = "died"
+# mob_died is the fork's own hook point, not in Horizon's catalog: targeted by function.
+target = "horizon_client::game::native_hooks::client_mob_died::Game<'_>::native_client_mob_died"
+kind = "HEAD"
+helper = "died.rs"
+bindings = [
+  { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
+  { name = "entity", ty = "u32", value = "entity" },
+  { name = "pos", ty = "[f64; 3]", value = "pos" },
+]
+
+[[injection]]
+id = "frame"
+hook = "render_frame_pre"
+hook_version = 2
+kind = "HEAD"
+helper = "frame.rs"
+bindings = [
+  { name = "elapsed", ty = "std::time::Duration", value = "elapsed" },
+]

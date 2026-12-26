@@ -6,6 +6,7 @@ import incari.framework.event.Events;
 import incari.framework.game.Game;
 import incari.framework.game.GameOption;
 import incari.framework.hud.HudElement;
+import incari.framework.lang.Lang;
 import incari.framework.setting.Ids;
 import incari.framework.setting.Key;
 import incari.framework.setting.KeySetting;
@@ -76,7 +77,7 @@ public abstract class Module {
         this.name = name;
         this.description = description;
         this.category = category;
-        this.toggleKey = settings.key("toggle", "Toggle key", Key.NONE).describedAs("Turns " + name + " on and off.");
+        this.toggleKey = settings.key("toggle", "Toggle key", Key.NONE).describedAs("Turns %s on and off.", name);
     }
 
     /** The config key. */
@@ -84,14 +85,14 @@ public abstract class Module {
         return id;
     }
 
-    /** What the module menu calls it. */
+    /** What the module menu calls it, in the player's language. */
     public final String name() {
-        return name;
+        return Lang.tr(name);
     }
 
-    /** One sentence: what it does. */
+    /** One sentence: what it does, in the player's language. */
     public final String description() {
-        return description;
+        return Lang.tr(description);
     }
 
     /** Where the module menu lists it. */
@@ -241,14 +242,14 @@ public abstract class Module {
     }
 
     /**
-     * Puts a button on the title screen and the pause menu while the module is on. Call from the
-     * constructor.
+     * Puts a tile in Incari Settings while the module is on. Call from the constructor.
      */
-    protected final MenuButton menuButton(String buttonId, String label, String icon, Runnable action) {
+    protected final MenuButton menuButton(
+            String buttonId, String label, String description, String icon, Runnable action) {
         if (system != null) {
             throw new IllegalStateException(id + ": add menu buttons in the constructor");
         }
-        MenuButton button = new MenuButton(Ids.require(buttonId), label, icon, action);
+        MenuButton button = new MenuButton(Ids.require(buttonId), label, description, icon, action);
         menuButtons.add(button);
         return button;
     }

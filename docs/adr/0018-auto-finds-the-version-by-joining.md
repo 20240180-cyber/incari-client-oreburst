@@ -1,6 +1,6 @@
 # ADR 0018: "Auto" finds a server's version by joining
 
-- Status: accepted
+- Status: accepted (amended by ADR 0071: Via is off by default)
 - Date: 2026-09-29
 
 ## Context
@@ -16,6 +16,9 @@ What servers do say, reliably, is why they refuse, in words: "Outdated server! I
 
 - **"Auto" joins as**, in order: the player's choice; the version that last reached the world at
   this address (`incari/learned-versions.txt`); the version the server reports; else the game's own.
+  A server running ViaVersion reports the client's own version: if its version's name names one
+  release of 1.13.2 or older ("Spigot 1.8.8"), "Auto" joins as that, so ADR 0020's rules apply.
+  A name with several ("1.8.x-1.21.x") doesn't say which, and is left alone.
 - **Refusals are read** (`VersionRetry`, one hook in `DisconnectedScreen.init`): release numbers in
   the text and its translation arguments map to protocols through Via. The newest version below the
   refused one is tried next (older only if nothing older is named), never one already tried. Only

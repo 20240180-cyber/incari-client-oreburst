@@ -4,6 +4,7 @@ import incari.client.ui.Icons;
 import incari.client.ui.RoundRects;
 import incari.client.ui.ScreenEdits;
 import incari.client.ui.Theme;
+import incari.framework.lang.Lang;
 import incari.online.OnlineService;
 import incari.online.Social;
 import net.minecraft.client.Minecraft;
@@ -100,13 +101,17 @@ public final class ChatMenu {
         private final OnlineService online;
 
         ChatButton(OnlineService online) {
-            super(0, 0, 0, HEIGHT, Component.literal("Incari Chat"));
+            super(0, 0, 0, HEIGHT, Component.literal(Lang.tr("Incari Chat")));
             this.online = online;
             Font font = Minecraft.getInstance().font;
             setWidth(18 + font.width(getMessage()) + 8);
-            setTooltip(Tooltip.create(Component.literal("Friends and messages (")
-                    .append(Minecraft.getInstance().options.keyFriends.getTranslatedKeyMessage())
-                    .append(")")));
+            setTooltip(Tooltip.create(Component.literal(Lang.format(
+                    "Friends and messages (%s)",
+                    Minecraft.getInstance()
+                            .options
+                            .keyFriends
+                            .getTranslatedKeyMessage()
+                            .getString()))));
         }
 
         @Override
@@ -115,9 +120,9 @@ public final class ChatMenu {
         }
 
         @Override
-        protected void extractContents(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float a) {
+        protected void extractContents(GuiGraphicsExtractor graphics) {
             Font font = Minecraft.getInstance().font;
-            boolean hot = isHoveredOrFocused();
+            boolean hot = isHighlighted();
             RoundRects.fill(graphics, getX(), getY(), getWidth(), HEIGHT, HEIGHT / 2, hot ? 0xCC2A3542 : 0x99161C24);
             Icons.CHAT.draw(graphics, getX() + 5, getY() + 3, 8, hot ? Theme.ACCENT : Theme.TEXT);
             graphics.text(font, getMessage(), getX() + 17, getY() + 3, Theme.TEXT, false);

@@ -11,7 +11,7 @@ import org.teavm.jso.typedarrays.Int8Array;
  * Every JavaScript snippet the web platform calls (through TeaVM's interop), in one file so the
  * browser surface is easy to audit.
  *
- * <p>Runs on the page's only thread. Nothing here blocks except {@link #nextAnimationFrame}, which
+ * <p>Runs on the page's only thread. Nothing here blocks except {@link #nextAnimationFrameOrMessage}, which
  * suspends the calling coroutine and lets the page run.
  */
 final class Dom {
@@ -29,12 +29,18 @@ final class Dom {
     @JSBody(script = "return performance.now();")
     static native double nowMillis();
 
-    /** Suspends until the browser's next animation frame: where the page draws and handles input. */
+    /**
+     * Suspends until the browser's next animation frame (where the page draws and handles input),
+     * or until a WebSocket message arrives first ({@code window.__incariNetWake}, below).
+     *
+     * @return true for the frame; false for a message, and the frame is still to come: the next
+     *     call waits for that same frame
+     */
     @Async
-    static native Void nextAnimationFrame();
+    static native Boolean nextAnimationFrameOrMessage();
 
-    private static void nextAnimationFrame(AsyncCallback<Void> callback) {
-        requestAnimationFrame(() -> callback.complete(null));
+    private static void nextAnimationFrameOrMessage(AsyncCallback<Boolean> callback) {
+        waitForFrame(frame -> callback.complete(frame));
     }
 
     @JSFunctor
@@ -42,19 +48,43 @@ final class Dom {
         void run();
     }
 
+    /** Called with true for the animation frame, false for a WebSocket message that came first. */
+    @JSFunctor
+    interface FrameOrMessageCallback extends JSObject {
+        void run(boolean frame);
+    }
+
     /**
      * Calls back on the next animation frame, or after a quarter second if none comes: hidden tabs
-     * get no animation frames, and the game (its integrated server too) would stop. Their timers,
-     * throttled to about once a second, keep it going.
+     * get no animation frames, and the game would stop. A hidden page's own timers are held to a
+     * wake-up a second, then a minute, too few to answer a server's keep-alives, so while hidden the
+     * quarter second is timed by the page's worker timer ({@code window.incariTimer}, app-web's
+     * {@code wakeups.ts}) where there is one.
+     *
+     * <p>A WebSocket message that comes first calls back with false instead ({@code
+     * window.__incariNetWake}); the frame stays requested, and a frame that came while nobody waited
+     * is answered at once.
      */
     @JSBody(
             params = "callback",
-            script = "var done = false, timer = 0;"
-                    + "function run() { if (done) return; done = true; clearTimeout(timer);"
-                    + "  var frames = window.__incariFrames; if (frames) frames.begin();"
-                    + "  callback(); if (frames) frames.returned(); }"
-                    + "requestAnimationFrame(run); timer = setTimeout(run, 250);")
-    private static native void requestAnimationFrame(FrameCallback callback);
+            script = "var w = window.__incariFrameWait;"
+                    + "if (!w) { w = window.__incariFrameWait = { pending: false, fired: false, waiter: null };"
+                    // The render thread hands the message to its connection's thread and waits
+                    // again; that thread (and what it wakes in turn) then runs at once, not on a
+                    // timer the browser runs late in play (incariRunWoken, app-web's wakeups.ts).
+                    + "  window.__incariNetWake = function() { var c = w.waiter; if (!c) return; w.waiter = null;"
+                    + "    var run = window.incariRunWoken; if (run) run(function() { c(false); }); else c(false); }; }"
+                    + "function frame(c) { var frames = window.__incariFrames; if (frames) frames.begin();"
+                    + "  c(true); if (frames) frames.returned(); }"
+                    + "if (w.fired) { w.fired = false; Promise.resolve().then(function() { frame(callback); }); return; }"
+                    + "w.waiter = callback;"
+                    + "if (w.pending) return;"
+                    + "w.pending = true; var done = false, cancel = null;"
+                    + "function run() { if (done) return; done = true; if (cancel) cancel(); w.pending = false;"
+                    + "  var c = w.waiter; w.waiter = null; if (c) frame(c); else w.fired = true; }"
+                    + "requestAnimationFrame(run); var fb = window.incariFallback, tm = fb ? 0 : setTimeout(run, 250);"
+                    + "cancel = fb ? fb(run, 250) : function() { clearTimeout(tm); };")
+    private static native void waitForFrame(FrameOrMessageCallback callback);
 
     /**
      * Installs the frame monitor, {@code window.__incariFrames}: how long each game frame takes
@@ -89,7 +119,10 @@ final class Dom {
      * the runner turns on.
      */
     @JSBody(
-            script = "var f = { start: 0, ended: true, waited: false, frames: 0, waiting: 0, slow: 0, slowWaiting: 0,"
+            script = "window.incariFallback = function(run, delay) { var t = window.incariTimer;"
+                    + "  if (document.hidden && t) { var id = t.set(run, delay); return function() { t.clear(id); }; }"
+                    + "  var timer = setTimeout(run, delay); return function() { clearTimeout(timer); }; };"
+                    + "var f = { start: 0, ended: true, waited: false, frames: 0, waiting: 0, slow: 0, slowWaiting: 0,"
                     + " worst: 0, worstWaiting: 0, waitMillis: 0, waitStalls: 0, worstWait: 0, last: null,"
                     + " columns: " + FRAME_COLUMNS + ", capacity: " + FRAME_ROWS + ", count: 0, lastEnd: 0,"
                     + " sample: null, marks: {}, heap: 0, collections: 0, idle: 0, late: 0 };"
@@ -289,8 +322,8 @@ final class Dom {
                             + "      first ? 8 : 1); } return; }"
                             + "  s.helped = false;"
                             + "  if (s.scheduled) return; s.scheduled = true;"
-                            + "  var done = false, timer = 0;"
-                            + "  function run(time) { if (done) return; done = true; clearTimeout(timer);"
+                            + "  var done = false, cancel = null;"
+                            + "  function run(time) { if (done) return; done = true; if (cancel) cancel();"
                             + "    if (typeof time === 'number') {"
                             // The display's interval, from the steps between animation frames. Only a step
                             // near one interval counts: the pool asks for a slot only when it has work, so
@@ -301,7 +334,8 @@ final class Dom {
                             + "        s.interval += (step - s.interval) * 0.1;"
                             + "      s.previous = time; s.frame = time; } else { s.frame = performance.now(); }"
                             + "    channel.port2.postMessage(0); }"
-                            + "  requestAnimationFrame(run); timer = setTimeout(run, 250); };"
+                            + "  requestAnimationFrame(run); var fb = window.incariFallback, tm = fb ? 0 : setTimeout(run, 250);"
+                            + "  cancel = fb ? fb(run, 250) : function() { clearTimeout(tm); }; };"
                             + "(window.__incariIdleSlots = window.__incariIdleSlots || []).push(s);"
                             + "return s;")
     private static native JSObject createIdleSlot();
@@ -425,6 +459,19 @@ final class Dom {
                     "var p = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || '';"
                             + "return /^mac/i.test(p);")
     static native boolean isMac();
+
+    /**
+     * Whether F then a digit types a function key ({@code DomEventQueue}): on ChromeOS, whose
+     * keyboards have no function row the game can use, and nowhere else, where it would hold back
+     * F (swap hands) until it's released. {@code ?fchord=on} or {@code off} in the page's address
+     * overrides it.
+     */
+    @JSBody(
+            script = "var q = null; try { q = new URLSearchParams(location.search).get('fchord'); } catch (e) {}"
+                    + "if (q === 'on') return true; if (q === 'off') return false;"
+                    + "var p = (navigator.userAgentData && navigator.userAgentData.platform) || '';"
+                    + "return /^chrome ?os$/i.test(p) || /\\bCrOS\\b/.test(navigator.userAgent || '');")
+    static native boolean functionKeyChords();
 
     // --- Shell -------------------------------------------------------------------------------
 
@@ -557,6 +604,13 @@ final class Dom {
                     + "    case 'wheel': return true;"
                     + "  } return false; }\n"
                     + "canvas.__incariSink = sink;\n"
+                    // The page may be closed with no game frame to come: what must happen then
+                    // (singleplayer's server saving) is registered in window.__incariOnLeave by the
+                    // channels (JsChannel) and run straight from these listeners, at most once a second.
+                    + "var lastLeave = 0;"
+                    + "function leaving() { var now = Date.now(); if (now - lastLeave < 1000) return; lastLeave = now;"
+                    + "  var hooks = window.__incariOnLeave || [];"
+                    + "  for (var i = 0; i < hooks.length; i++) { try { hooks[i](); } catch (err) {} } }\n"
                     + "function flags(e) { var m = e.getModifierState ? function(k) { return e.getModifierState(k); }"
                     + " : function() { return false; };"
                     + " return (e.shiftKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.altKey ? 4 : 0) | (e.metaKey ? 8 : 0)"
@@ -599,6 +653,7 @@ final class Dom {
                     // Hiding the tab counts as losing focus (DomEventQueue); showing it again gives
                     // focus back only if the page has it, which no focus event may announce.
                     + "document.addEventListener('visibilitychange', function() {"
+                    + "  if (document.hidden) leaving();"
                     + "  sink('visibility', '', '', document.hidden ? 1 : 0, 0, 0, 0, 0, 0);"
                     + "  if (!document.hidden && document.hasFocus && document.hasFocus())"
                     + "    sink('focus', '', '', 0, 0, 0, 0, 0, 0); });\n"
@@ -647,8 +702,9 @@ final class Dom {
                     // Closing the tab by accident while playing (Ctrl+W is sprint and walk) asks
                     // first. Only while the game holds the mouse (setLeaveGuard): a browser asks
                     // only after the player has used the page anyway.
-                    + "window.addEventListener('beforeunload', function(e) {"
+                    + "window.addEventListener('beforeunload', function(e) { leaving();"
                     + "  if (canvas.__incariGuard) { e.preventDefault(); e.returnValue = ''; } });\n"
+                    + "window.addEventListener('pagehide', function() { leaving(); });\n"
                     + "document.addEventListener('pointerlockchange', function() {"
                     + "  sink('lock', '', '', document.pointerLockElement === canvas ? 1 : 0, 0, 0, 0, 0, 0); });\n"
                     + "document.addEventListener('pointerlockerror', function() {"

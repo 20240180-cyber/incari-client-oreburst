@@ -93,10 +93,24 @@ public final class Events {
      */
     public static final Channel<KillListener> KILL = new Channel<>(15, "kill");
 
-        /** When the player left-clicks a block. */
-    public static final Channel<BlockClickListener> BLOCK_CLICK = new Channel<>(16, "block-click");
+    /**
+     * When the left mouse button goes down over a container screen, and as the pointer moves while
+     * it's held: listeners may quick-move the slot under it ({@link SlotSweep}). Game thread, as the
+     * mouse moves.
+     */
+    public static final Channel<SlotSweepListener> SLOT_SWEEP = new Channel<>(16, "slot-sweep");
 
-    static final int COUNT = 17;
+    /**
+     * When a mouse button goes down over the game with no screen open, before anything else hears of
+     * it: a listener may take the press (Schematics' tool), and then neither the game nor {@link
+     * #CLICK} gets it. Game thread, as the press arrives.
+     */
+    public static final Channel<ToolClickListener> TOOL_CLICK = new Channel<>(17, "tool-click");
+
+    /** When the player left-clicks a block. */
+    public static final Channel<BlockClickListener> BLOCK_CLICK = new Channel<>(18, "block-click");
+
+    static final int COUNT = 19;
 
     private Events() {}
 }

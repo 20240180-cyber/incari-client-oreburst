@@ -1,0 +1,25 @@
+# Incari's Hitboxes (features/hitboxes) for the Rust build (ADR 0068, 0069). Hooks by name where
+# Horizon's catalog has the hook point, by function for the fork's own. Its settings are the
+# client's (rust/mods/incari), shown in the module menu.
+[mod]
+id = "incari_hitboxes"
+version = "0.1.0"
+priority = 100
+
+[[module]]
+id = "runtime"
+file = "crates/horizon-client/src/game.rs"
+name = "incari_hitboxes"
+source = "runtime.rs"
+
+[[injection]]
+id = "lines"
+# lines is the fork's own hook point, not in Horizon's catalog: targeted by function.
+target = "horizon_client::game::native_hooks::lines::Game<'_>::native_lines"
+kind = "HEAD"
+helper = "lines.rs"
+bindings = [
+  { name = "game", ty = "&crate::game::Game<'_>", value = "self" },
+  { name = "partial", ty = "f32", value = "partial" },
+  { name = "lines", ty = "&mut Vec<crate::game::native_hooks::NativeLine>", value = "&mut *lines" },
+]

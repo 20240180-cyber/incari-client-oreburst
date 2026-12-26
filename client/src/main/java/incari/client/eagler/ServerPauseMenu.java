@@ -3,6 +3,8 @@ package incari.client.eagler;
 import com.mojang.blaze3d.Blaze3D;
 import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.logging.LogUtils;
+import incari.client.render.ImageTexture;
+import incari.client.ui.Ui;
 import incari.net.eagler.EaglerPauseMenu;
 import java.net.URI;
 import java.net.URISyntaxException;
@@ -14,6 +16,7 @@ import java.util.Map;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.GuiPipeline;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.Renderable;
@@ -21,11 +24,10 @@ import net.minecraft.client.gui.components.StringWidget;
 import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.layouts.GridLayout;
 import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.client.renderer.RenderPipelines;
-import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.resources.Identifier;
+import net.minecraft.util.FormattedCharSequence;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 
@@ -89,7 +91,7 @@ public final class ServerPauseMenu {
         ServerPauseMenu menu = current;
         if (menu != null) {
             for (Icon icon : Map.copyOf(menu.icons).values()) {
-                Minecraft.getInstance().getTextureManager().release(icon.texture());
+                ImageTexture.release(icon.texture());
             }
             current = null;
         }
@@ -104,7 +106,7 @@ public final class ServerPauseMenu {
             }
         }
         // Registering again under the same id closes the texture it replaces.
-        Minecraft.getInstance().getTextureManager().register(id, new DynamicTexture(id::toString, pixels));
+        new ImageTexture(id::toString, pixels).register(id);
         return id;
     }
 
@@ -158,7 +160,7 @@ public final class ServerPauseMenu {
         }
         // Read as each frame draws, not copied now: the pause screen adds its title after this hook,
         // and ScreenEdits moves widgets after each layout.
-        addRenderableOnly.accept((graphics, mouseX, mouseY, a) -> menu.extractIcons(graphics, screen.children()));
+        addRenderableOnly.accept(graphics -> menu.extractIcons(graphics, screen.children()));
     }
 
     private Button linkButton(EaglerPauseMenu.Button button, String key) {
@@ -191,7 +193,7 @@ public final class ServerPauseMenu {
         // Indexed: a frame's draw allocates no iterator.
         for (int i = 0; i < children.size(); i++) {
             GuiEventListener child = children.get(i);
-            if (child instanceof AbstractWidget widget && widget.visible && !(child instanceof KeyedButton)) {
+            if (child instanceof AbstractWidget widget && widget.isVisible() && !(child instanceof KeyedButton)) {
                 String key = child instanceof StringWidget ? titleKey(widget.getMessage()) : keyOf(widget);
                 if (key != null) {
                     int textWidth = font.width(widget.getMessage());
@@ -208,7 +210,7 @@ public final class ServerPauseMenu {
         Icon icon = icons.get(key);
         if (icon != null) {
             graphics.blit(
-                    RenderPipelines.GUI_TEXTURED,
+                    GuiPipeline.TEXTURED,
                     icon.texture(),
                     x,
                     y,
@@ -263,20 +265,23 @@ public final class ServerPauseMenu {
         }
 
         @Override
-        protected void extractContents(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float a) {
+        protected void extractContents(GuiGraphicsExtractor graphics) {
             extractDefaultSprite(graphics);
             Font font = Minecraft.getInstance().font;
             boolean left = icons.containsKey("icon_" + key + "_L");
             boolean right = icons.containsKey("icon_" + key + "_R");
-            int textWidth = font.width(getMessage());
-            int groupWidth = textWidth + (left ? ICON_SIZE + ICON_GAP : 0) + (right ? ICON_SIZE + ICON_GAP : 0);
+            int iconsWidth = (left ? ICON_SIZE + ICON_GAP : 0) + (right ? ICON_SIZE + ICON_GAP : 0);
+            // The server's own words: cut to fit the button with its pictures, never drawn past it.
+            FormattedCharSequence text = Ui.fit(font, getMessage(), Math.max(0, getWidth() - 8 - iconsWidth));
+            int textWidth = font.width(text);
+            int groupWidth = textWidth + iconsWidth;
             int x = getX() + (getWidth() - groupWidth) / 2;
             int iconY = getY() + (getHeight() - ICON_SIZE) / 2;
             if (left) {
                 extractIcon(graphics, "icon_" + key + "_L", x, iconY);
                 x += ICON_SIZE + ICON_GAP;
             }
-            graphics.text(font, getMessage(), x, getY() + (getHeight() - 8) / 2, active ? 0xFFFFFFFF : 0xFFA0A0A0);
+            graphics.text(font, text, x, getY() + (getHeight() - 8) / 2, active ? 0xFFFFFFFF : 0xFFA0A0A0);
             if (right) {
                 extractIcon(graphics, "icon_" + key + "_R", x + textWidth + ICON_GAP, iconY);
             }

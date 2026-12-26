@@ -6,6 +6,7 @@ import incari.tools.build.GameFiles;
 import incari.tools.build.Log;
 import incari.tools.build.Workspace;
 import incari.tools.survey.HostJdkHidingLoader;
+import incari.tools.survey.LeftOutHidingLoader;
 import incari.tools.survey.Origins;
 import incari.tools.survey.SurveyRules;
 import java.io.IOException;
@@ -91,7 +92,7 @@ public final class Main {
                 classpath.add(library.jar());
             }
         }
-        Origins origins = new Origins(jars, Main.class.getClassLoader());
+        Origins origins = new Origins(jars, Main.class.getClassLoader(), rules::isAbsent);
 
         Files.createDirectories(options.outputDirectory());
         URL[] urls = new URL[classpath.size()];
@@ -100,7 +101,8 @@ public final class Main {
         }
         Log.step("Compiling " + options.mainClass() + " with TeaVM (" + options.target() + ")");
         ClassLoader parent = new HostJdkHidingLoader(Main.class.getClassLoader(), origins);
-        try (URLClassLoader loader = new URLClassLoader(urls, parent)) {
+        // Client classes an `absent` rule leaves off aren't on it: references to them are removed.
+        try (URLClassLoader loader = new LeftOutHidingLoader(urls, parent, origins, null)) {
             TeaVMTool tool = new TeaVMTool();
             tool.setTargetType(options.target());
             tool.setMainClass(options.mainClass());
@@ -120,12 +122,21 @@ public final class Main {
             // game catches it (its system report at start, the section dispatcher's runTask), and a
             // release build without them crashed at start with "dereferencing a null pointer".
             tool.setStrict(true);
+            // Threads, wait() and @Async need TeaVM's async support, off by default since 0.17. The
+            // Fast build needs it on too: AsyncMethodFinder (tools/teavm-patches) then finds no
+            // async methods, and suspensions go through JSPI instead of coroutines.
+            tool.setAsyncEnabled(true);
+            // `assert` never runs, as on a JVM without -ea; this also drops what only asserts reach.
+            tool.setAssertionsRemoved(true);
             if (!options.release()) {
                 // Development builds: Java names in stack traces, with the deobfuscator the page loads.
                 tool.setDebugInformationGenerated(true);
             }
             tool.setFastDependencyAnalysis(options.fastAnalysis());
             tool.setLog(new ConsoleLog(options.verbose()));
+            if (options.verbose()) {
+                tool.setProgressListener(new PhaseLog());
+            }
             Removals removals = new Removals(rules, origins);
             RemovalTransformer.removals = removals;
             MonitorElision.classes = classlibClasses(options.appClasspath());

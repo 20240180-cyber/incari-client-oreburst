@@ -36,6 +36,7 @@ The page opens as `?name=Player` (straight to the title screen) unless the query
 | `hudeditor.steps` | HUD editor: drag an element, blurred backdrop, saved anchor | — |
 | `waypoints.steps` | Minimap, a new waypoint, its tag and beam, the list, the world map, saved data | — |
 | `newmodules.steps` | Each module from ADRs 0052–0054 turned on and seen working | — |
+| `replay-render.steps` | Replay in the page: records a quick world, watches it, lays a camera path, Render downloads its video | — |
 | `incari-settings.steps` | Block-break sounds, Incari Settings, the screen recorder (F8) | — |
 | `look.steps`, `menus-look.steps` | The Frost look in Potato and Normal; menus checked for overlapping text | — |
 | `old-textures.steps` | Built-in packs listed; Old Textures switches Programmer Art on and off | — |
@@ -51,7 +52,7 @@ them outside fullscreen.
 
 **Assets:** `./incari assets` once. The dev server serves them from `work/cache/assets`.
 
-**Server** (`server-join`, `screenshot`, `soak`, `audio-positional`): a vanilla 26.3 server behind
+**Server** (`server-join`, `screenshot`, `soak`, `audio-positional`): a vanilla 26.4 server behind
 `tools/wsbridge`, with RCON, played as `IncariWeb`. The jar is Mojang's: keep it in `run/` (ignored),
 never commit it or its world.
 
@@ -67,7 +68,7 @@ enable-rcon=true
 rcon.port=25592
 rcon.password=<a password>
 EOF
-java -jar server.jar nogui        # jar from work/cache/versions/26.3/26.3.json, downloads.server
+java -jar server.jar nogui        # jar from work/cache/versions/26.4/26.4.json, downloads.server
 
 ./gradlew :tools:wsbridge:run --args="--listen 8817 --target 127.0.0.1:25582"   # another terminal
 
@@ -84,7 +85,8 @@ INCARI_RCON_PASSWORD=<the password> ./gradlew :app-web:browserCheck \
 
 **Old servers** (`version-join`): vanilla 1.8.9, 1.12.2 or 1.20.4 (1.8.9 and 1.12.2 need Java 8;
 use `difficulty=0`), each behind its own bridge. The suggested ports: 1.8.9 on 25601 (RCON 25611,
-bridge 8801), 1.12.2 on 25602/25612/8802, 1.20.4 on 25603/25613/8803.
+bridge 8801), 1.12.2 on 25602/25612/8802, 1.20.4 on 25603/25613/8803. Add `&via=auto` to
+`browser.query`: Via is off unless the join asks for it (ADR 0071).
 
 **EaglerXServer** (`version-join`, voice): BungeeCord with the EaglerXServer plugin (downloaded,
 never committed) in front of the 1.8.9 server: `online_mode: false`, lobby `127.0.0.1:25601`,
@@ -93,10 +95,10 @@ never committed) in front of the 1.8.9 server: `online_mode: false`, lobby `127.
 microphone):
 
 ```sh
-INCARI_RCON_PASSWORD=<pw> ./gradlew :app-web:browserCheck "-Pbrowser.query=server=ws://127.0.0.1:25577&name=VoiceA" \
+INCARI_RCON_PASSWORD=<pw> ./gradlew :app-web:browserCheck "-Pbrowser.query=server=ws://127.0.0.1:25577&via=auto&name=VoiceA" \
     -Pbrowser.rcon=127.0.0.1:25611 -Pbrowser.seconds=200 -Pbrowser.steps=@browser-checks/voice-talker.steps &
 sleep 8
-INCARI_RCON_PASSWORD=<pw> ./gradlew :app-web:browserCheck "-Pbrowser.query=server=ws://127.0.0.1:25577&name=VoiceB" \
+INCARI_RCON_PASSWORD=<pw> ./gradlew :app-web:browserCheck "-Pbrowser.query=server=ws://127.0.0.1:25577&via=auto&name=VoiceB" \
     -Pbrowser.rcon=127.0.0.1:25611 -Pbrowser.seconds=200 -Pbrowser.steps=@browser-checks/voice-listener.steps
 ```
 

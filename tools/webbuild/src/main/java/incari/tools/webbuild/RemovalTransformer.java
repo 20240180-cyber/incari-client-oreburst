@@ -2,7 +2,10 @@ package incari.tools.webbuild;
 
 import incari.tools.survey.Finding;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import org.jspecify.annotations.Nullable;
 import org.teavm.model.BasicBlock;
 import org.teavm.model.ClassHierarchy;
@@ -10,15 +13,19 @@ import org.teavm.model.ClassHolder;
 import org.teavm.model.ClassHolderTransformer;
 import org.teavm.model.ClassHolderTransformerContext;
 import org.teavm.model.FieldReference;
+import org.teavm.model.Incoming;
 import org.teavm.model.Instruction;
 import org.teavm.model.MethodDescriptor;
 import org.teavm.model.MethodHolder;
 import org.teavm.model.MethodReference;
+import org.teavm.model.Phi;
 import org.teavm.model.Program;
 import org.teavm.model.TryCatchBlock;
 import org.teavm.model.ValueType;
 import org.teavm.model.Variable;
 import org.teavm.model.instructions.AbstractInstructionVisitor;
+import org.teavm.model.instructions.BinaryBranchingInstruction;
+import org.teavm.model.instructions.BranchingInstruction;
 import org.teavm.model.instructions.CastInstruction;
 import org.teavm.model.instructions.ClassConstantInstruction;
 import org.teavm.model.instructions.ConstructArrayInstruction;
@@ -36,6 +43,7 @@ import org.teavm.model.instructions.LongConstantInstruction;
 import org.teavm.model.instructions.NullConstantInstruction;
 import org.teavm.model.instructions.PutFieldInstruction;
 import org.teavm.model.instructions.StringConstantInstruction;
+import org.teavm.model.util.UsageExtractor;
 
 /**
  * Removes references to missing symbols that {@link Removals} says go, as TeaVM loads each class.
@@ -62,6 +70,8 @@ public final class RemovalTransformer implements ClassHolderTransformer {
     private static final java.util.regex.Pattern GENERATED =
             java.util.regex.Pattern.compile("\\$lambda\\$_\\d+_\\d+$|\\$_AtomicUpdater\\$$|\\$\\$_impl$");
     private static final String ABSENT = REMOVED + "$Absent";
+    private static final java.util.regex.Pattern GENERATED_MEMBER =
+            java.util.regex.Pattern.compile("^patternLiteral(Cache)?\\$\\d+$");
 
     /**
      * Whether TeaVM generates this class: for a lambda ({@code Owner$method$lambda$_1_0}), for
@@ -74,6 +84,17 @@ public final class RemovalTransformer implements ClassHolderTransformer {
      */
     static boolean isGenerated(String className) {
         return GENERATED.matcher(className).find();
+    }
+
+    /**
+     * Whether TeaVM adds this member to the class that uses it: since 0.17.0 it compiles
+     * {@code Pattern.compile} of a literal at build time into a {@code patternLiteral$N} method and
+     * a {@code patternLiteralCache$N} field of the calling class, which the class source doesn't
+     * have yet. Treating them as missing broke Netty's {@code PlatformDependent}, so every event
+     * loop.
+     */
+    static boolean isGeneratedMember(String owner, String member, String currentClass) {
+        return owner.equals(currentClass) && GENERATED_MEMBER.matcher(member).matches();
     }
 
     @Override
@@ -162,6 +183,9 @@ public final class RemovalTransformer implements ClassHolderTransformer {
             if (isGenerated(owner)) {
                 return null;
             }
+            if (isGeneratedMember(owner, method.getName(), cls.getName())) {
+                return null;
+            }
             String symbol = owner + "#" + method.getName();
             if (isMissing(owner)) {
                 return removals.removal(removals.missingClassKind(owner), symbol, cls.getName());
@@ -174,6 +198,9 @@ public final class RemovalTransformer implements ClassHolderTransformer {
         private Removals.@Nullable Removal removedField(FieldReference field) {
             String owner = field.getClassName();
             if (isGenerated(owner)) {
+                return null;
+            }
+            if (isGeneratedMember(owner, field.getFieldName(), cls.getName())) {
                 return null;
             }
             String symbol = owner + "#" + field.getFieldName();
@@ -418,15 +445,23 @@ public final class RemovalTransformer implements ClassHolderTransformer {
             }
             // A typed null: an untyped one leaves TeaVM to infer the variable's type from its other
             // uses, which can be a supertype the rest of the code can't pass on (a ByteBuffer from a
-            // removed allocator typed as Buffer). Only a class that exists can be cast to.
-            if (!isRemovedOrMissing(type)) {
+            // removed allocator typed as Buffer). Only a class that exists can be cast to, so a
+            // missing class's value is an Object: when every use of it was removed too, an untyped
+            // null merged with another (26.4's `isAvailable() ? beginZone(..) : null`, Tracy
+            // removed) gets no type at all, and TeaVM's wasm generator fails on the method. Only
+            // where nothing needs the class's own type: passed to a method taking it, an Object
+            // is the wrong wasm type, and an untyped null takes the parameter's.
+            boolean asObject = isRemovedOrMissing(type)
+                    && type instanceof ValueType.Object
+                    && onlyNullUses(insn.getProgram(), result, new HashSet<>());
+            if (!isRemovedOrMissing(type) || asObject) {
                 NullConstantInstruction none = new NullConstantInstruction();
                 none.setReceiver(insn.getProgram().createVariable());
                 none.setLocation(insn.getLocation());
                 insn.insertPrevious(none);
                 CastInstruction typed = new CastInstruction();
                 typed.setValue(none.getReceiver());
-                typed.setTargetType(type);
+                typed.setTargetType(isRemovedOrMissing(type) ? ValueType.object("java.lang.Object") : type);
                 typed.setReceiver(result);
                 typed.setLocation(insn.getLocation());
                 insn.replace(typed);
@@ -435,6 +470,58 @@ public final class RemovalTransformer implements ClassHolderTransformer {
             Instruction value = defaultValue(result, type);
             value.setLocation(insn.getLocation());
             insn.replace(value);
+        }
+
+        /**
+         * Whether {@code value} is only null-checked, merged into values that are, or the receiver of
+         * calls that are removed too: all a removed Tracy zone ever is.
+         */
+        @SuppressWarnings("ReferenceEquality") // the same variable of the program, not an equal one
+        private boolean onlyNullUses(Program program, Variable value, Set<Variable> seen) {
+            if (!seen.add(value)) {
+                return true;
+            }
+            UsageExtractor usage = new UsageExtractor();
+            for (int i = 0; i < program.basicBlockCount(); i++) {
+                BasicBlock block = program.basicBlockAt(i);
+                for (Phi phi : block.getPhis()) {
+                    for (Incoming incoming : phi.getIncomings()) {
+                        if (incoming.getValue() == value && !onlyNullUses(program, phi.getReceiver(), seen)) {
+                            return false;
+                        }
+                    }
+                }
+                for (Instruction instruction : block) {
+                    instruction.acceptVisitor(usage);
+                    if (!Arrays.asList(usage.getUsedVariables()).contains(value)) {
+                        continue;
+                    }
+                    boolean fine =
+                            switch (instruction) {
+                                case BranchingInstruction branch -> true;
+                                case BinaryBranchingInstruction branch -> true;
+                                case InvokeInstruction invoke ->
+                                    invoke.getInstance() == value
+                                            && !invoke.getArguments().contains(value)
+                                            && isMissingMethod(invoke.getMethod());
+                                default -> false;
+                            };
+                    if (!fine) {
+                        return false;
+                    }
+                }
+            }
+            return true;
+        }
+
+        /**
+         * Whether a call is to a method nobody provides, which this pass removes or reports. Unlike
+         * {@link #removedMethod}, it records nothing in {@code removed.txt}.
+         */
+        private boolean isMissingMethod(MethodReference method) {
+            String owner = method.getClassName();
+            return !isGenerated(owner)
+                    && (isMissing(owner) || (hierarchy.resolve(method) == null && !providedLater(method)));
         }
 
         private boolean isRemovedOrMissing(ValueType type) {

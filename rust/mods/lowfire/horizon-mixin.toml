@@ -1,0 +1,24 @@
+# Incari's Low Fire (features/lowfire) for the Rust build (ADR 0068, 0069). Hooks by name where
+# Horizon's catalog has the hook point, by function for the fork's own. Its settings are the
+# client's (rust/mods/incari): the module menu shows them.
+[mod]
+id = "incari_lowfire"
+version = "0.1.0"
+priority = 100
+
+[[module]]
+id = "runtime"
+file = "crates/horizon-client/src/game.rs"
+name = "incari_lowfire"
+source = "runtime.rs"
+
+[[injection]]
+id = "fire"
+# fire_overlay is the fork's own hook point, not in Horizon's catalog: targeted by function.
+target = "horizon_client::game::native_hooks::fire_overlay::Game<'_>::native_fire_overlay"
+kind = "HEAD"
+helper = "fire.rs"
+bindings = [
+  { name = "game", ty = "&crate::game::Game<'_>", value = "self" },
+  { name = "lower", ty = "&mut f32", value = "&mut *lower" },
+]

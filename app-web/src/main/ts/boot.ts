@@ -8,7 +8,15 @@
  */
 import { detectFeatures } from "./features.ts";
 import { createJspiImports, supportsJspi } from "./jspi.ts";
-import { createAsyncImports } from "./wakeups.ts";
+import {
+  createAsyncImports,
+  createPageAsyncImports,
+  createPageTimer,
+  installClock,
+  pageWakeupScope,
+  startTimerWorker,
+  type PageTimer,
+} from "./wakeups.ts";
 import {
   buildFor,
   buildName,
@@ -21,6 +29,7 @@ import {
   missingWebgl2,
   parseManifest,
   requestedBuild,
+  rustPage,
   sizeOf,
   versioned,
   type BuildKind,
@@ -60,9 +69,24 @@ interface IncariWindow {
     pack: string | null;
     programs: Record<string, { runtime: string; module: string }>;
     /** The game's own build as this page loaded it, for copies of it in workers (ADR 0039). */
-    program?: { runtime: string; module: string; jspi: boolean };
+    program?: {
+      runtime: string;
+      module: string;
+      jspi: boolean;
+      debug: { path: string; externalInfoPath: string } | undefined;
+    };
   };
   TeaVM?: TeaVmRuntime;
+  /**
+   * A timer a hidden page still gets on time (wakeups.ts): platform-web's frames and background
+   * pool fall back on it while the page is hidden.
+   */
+  incariTimer?: PageTimer;
+  /**
+   * Calls `wake`, then runs the thread wake-ups it caused (wakeups.ts, `runWoken`): platform-web's
+   * network wake calls it rather than leave them to timers the browser runs late in play.
+   */
+  incariRunWoken?: (wake: () => void) => void;
   /** The single-file page's embedded files (offline.ts): where a script of theirs loads from. */
   incariFiles?: { base: string; url(href: string): string };
 }
@@ -136,8 +160,8 @@ function rememberBuild(kind: BuildKind): void {
 }
 
 /**
- * Shows the choice between Fast and Compatible and waits for the player's pick. A build that can't
- * run here is shown disabled, with the reason. Fast is marked as the one to use wherever it works.
+ * Shows the choice between the builds and waits for the player's pick. A build that can't run here
+ * is shown disabled, with the reason. Fast is marked as the one to use wherever it works.
  */
 function askForBuild(builds: readonly BuildOption[], initial: BuildKind): Promise<BuildKind> {
   show("Choose a version", "");
@@ -146,6 +170,8 @@ function askForBuild(builds: readonly BuildOption[], initial: BuildKind): Promis
   return new Promise((resolve) => {
     for (const build of builds) {
       const button = element(`incari-pick-${build.kind}`) as HTMLButtonElement;
+      // Rust's button is hidden unless this copy has it.
+      button.hidden = false;
       button.disabled = !build.available;
       element(`incari-why-${build.kind}`).textContent = build.reason ?? "";
       button.addEventListener("click", () => {
@@ -283,20 +309,50 @@ async function startBuild(manifest: BuildManifest, kind: BuildKind, target: Wasm
   // The Fast build suspends through JSPI (jspi.ts); Compatible imports none of it. Given wherever the
   // browser has JSPI, so an experiment's Fast build (no manifest to say so) runs too.
   const jspi = supportsJspi() ? createJspiImports(fail) : null;
+  // A hidden page's own timers are held to a wake-up a second, then a minute (Chrome, after five
+  // minutes hidden and silent): too few to answer a server's keep-alives. While hidden, the game's
+  // threads wake through a channel and a worker's timer instead (wakeups.ts); `?wakeups=timers`
+  // keeps TeaVM's own timers throughout.
+  const timerWorker = options.get("wakeups") === "timers" ? null : startTimerWorker();
+  const pageTimer = timerWorker === null ? null : createPageTimer(timerWorker);
+  if (pageTimer !== null) {
+    page.incariTimer = pageTimer;
+  }
   if (page.incariBuild !== undefined) {
-    page.incariBuild.program = { runtime: versioned(manifest, target.runtime), module: moduleUrl, jspi: jspi !== null };
+    page.incariBuild.program = {
+      runtime: versioned(manifest, target.runtime),
+      module: moduleUrl,
+      jspi: jspi !== null,
+      // The workers deobfuscate their stack traces with the page's files, where the build has them.
+      debug:
+        target.deobfuscator !== undefined && target.debugInfo !== undefined
+          ? { path: versioned(manifest, target.deobfuscator), externalInfoPath: versioned(manifest, target.debugInfo) }
+          : undefined,
+    };
   }
   const teavm = await withDownloadProgress(moduleUrl, sizeOf(manifest, target.module), "Downloading the game", () =>
     runtime.wasmGC.load(moduleUrl, {
       stackDeobfuscator: debug,
       installImports: (imports) => {
+        installClock(imports);
         if (jspi !== null) {
           imports.teavmJspi = jspi.module;
         }
         // Threads woken without the browser's 4 ms timer clamp (wakeups.ts), as in singleplayer's
-        // worker; on the page only when asked, until the page's frames are measured with it.
+        // worker; on the page always only when asked, until the page's frames are measured with
+        // it, and otherwise only while the page is hidden.
         if (options.get("wakeups") === "channel") {
           imports.teavmAsync = createAsyncImports();
+        } else if (pageTimer !== null) {
+          const pageImports = createPageAsyncImports(pageWakeupScope(pageTimer));
+          imports.teavmAsync = pageImports;
+          // A server message's connection thread runs as the message comes (ADR 0075);
+          // `?netwake=timers` leaves it to TeaVM's timer, which play delays ~35 ms.
+          if (options.get("netwake") !== "timers") {
+            page.incariRunWoken = (wake) => {
+              pageImports.runWoken(wake);
+            };
+          }
         }
       },
     }),
@@ -355,15 +411,16 @@ async function boot(): Promise<void> {
 
   show("Checking your browser");
   progress(null);
-  const features = detectFeatures();
+  const features = await detectFeatures();
   const manifest = await readManifest();
+  const builds = buildOptions(features, manifest);
+  // Rust needs neither (it draws through WebGPU); where it can run, the choice says what can't.
   const missing = missingWebgl2(features) ?? missingWasmGc(features);
-  if (missing !== null) {
+  if (missing !== null && !builds.some((build) => build.kind === "rust" && build.available)) {
     throw new Error(missing);
   }
-  // The player picks where both builds can run; `?build=fast` or `?build=compatible` picks in the
-  // address (the checks and the benchmark do), and a browser that can run only one runs it.
-  const builds = buildOptions(features, manifest);
+  // The player picks where more than one build can run; `?build=fast`, `compatible` or `rust`
+  // picks in the address (the checks and the benchmark do), and a browser that can run only one runs it.
   const runnable = builds.filter((build) => build.available);
   if (runnable.length === 0) {
     throw new Error(builds.map((build) => build.reason).join(" "));
@@ -374,6 +431,12 @@ async function boot(): Promise<void> {
   const choice = buildFor(picked, builds, manifest);
   if (choice.kind === "unsupported") {
     throw new Error(choice.reason);
+  }
+  if (choice.kind === "rust") {
+    // Its own page, files and service worker (ADR 0068).
+    console.log("[Incari] Loader: opening the Rust build");
+    location.assign(rustPage(choice.target, location.href));
+    return;
   }
   page.incariBuild = {
     id: manifest.id,

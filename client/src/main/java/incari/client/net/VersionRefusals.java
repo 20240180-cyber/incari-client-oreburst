@@ -31,12 +31,16 @@ final class VersionRefusals {
     private static final Pattern ABOUT_VERSIONS = Pattern.compile(
             "outdated|incompatible|unsupported (?:client|version|protocol)|please use|still on|protocols? \\d+ to \\d+");
     /** A release number: 1.8, 1.8.8, 1.8.x, 26.3. */
-    private static final Pattern VERSION =
-            Pattern.compile("(?<![\\d.])(\\d{1,2}\\.\\d{1,2}(?:\\.(?:\\d{1,2}|x))?)(?![\\d.])");
+    static final Pattern VERSION = Pattern.compile("(?<![\\d.])(\\d{1,2}\\.\\d{1,2}(?:\\.(?:\\d{1,2}|x))?)(?![\\d.])");
     /** Incari's own report of an Eagler version mismatch: protocol numbers. */
     private static final Pattern PROTOCOL_RANGE = Pattern.compile("protocols? (\\d+) to (\\d+)");
 
     private VersionRefusals() {}
+
+    /** Whether {@code message} is a server refusing the client's version, in any of the forms above. */
+    static boolean isAboutVersions(String message) {
+        return ABOUT_VERSIONS.matcher(message.toLowerCase(Locale.ROOT)).find();
+    }
 
     /**
      * The protocol to join with next, after a server refused {@code tried} with {@code message}.
@@ -48,10 +52,10 @@ final class VersionRefusals {
      */
     static int nextProtocol(
             String message, int tried, Set<Integer> attempted, ToIntFunction<String> named, IntPredicate joinable) {
-        String text = message.toLowerCase(Locale.ROOT);
-        if (!ABOUT_VERSIONS.matcher(text).find()) {
+        if (!isAboutVersions(message)) {
             return -1;
         }
+        String text = message.toLowerCase(Locale.ROOT);
         List<Integer> candidates = new ArrayList<>();
         Matcher versions = VERSION.matcher(text);
         while (versions.find()) {

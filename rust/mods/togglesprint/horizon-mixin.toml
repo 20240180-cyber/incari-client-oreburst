@@ -1,0 +1,48 @@
+# Incari's Toggle Sprint (features/togglesprint) for the Rust build (ADR 0068, 0069). Hooks by name
+# where Horizon's catalog has the hook point, by function for the fork's own. Its settings and HUD
+# element are the client's (rust/mods/incari): the module menu shows them and the HUD editor places
+# it.
+[mod]
+id = "incari_togglesprint"
+version = "0.1.0"
+priority = 100
+
+[[module]]
+id = "runtime"
+file = "crates/horizon-client/src/game.rs"
+name = "incari_togglesprint"
+source = "runtime.rs"
+
+[[injection]]
+id = "keys"
+# movement_keys is the fork's own hook point, not in Horizon's catalog: targeted by function.
+target = "horizon_client::game::native_hooks::movement_keys::Game<'_>::native_movement_keys"
+kind = "HEAD"
+helper = "keys.rs"
+bindings = [
+  { name = "game", ty = "&crate::game::Game<'_>", value = "self" },
+  { name = "sprint", ty = "&mut bool", value = "&mut *sprint" },
+  { name = "sneak", ty = "&mut bool", value = "&mut *sneak" },
+]
+
+[[injection]]
+id = "hud"
+hook = "render_gui_post"
+hook_version = 1
+kind = "HEAD"
+helper = "hud.rs"
+bindings = [
+  { name = "game", ty = "&crate::game::Game<'_>", value = "self" },
+  { name = "batch", ty = "&mut horizon_client::hud::HudBatch", value = "&mut *draw" },
+  { name = "corners", ty = "&mut horizon_client::extras_hud::Corners", value = "&mut *corners" },
+]
+
+[[injection]]
+id = "tick"
+hook = "client_tick_post"
+hook_version = 1
+kind = "HEAD"
+helper = "tick.rs"
+bindings = [
+  { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
+]

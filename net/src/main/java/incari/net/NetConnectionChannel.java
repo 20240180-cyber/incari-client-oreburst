@@ -12,6 +12,7 @@ import io.netty.channel.ChannelId;
 import io.netty.channel.ChannelMetadata;
 import io.netty.channel.ChannelOutboundBuffer;
 import io.netty.channel.ChannelPromise;
+import io.netty.channel.ConnectTimeoutException;
 import io.netty.channel.DefaultChannelConfig;
 import io.netty.channel.EventLoop;
 import java.net.ConnectException;
@@ -20,6 +21,10 @@ import java.net.SocketAddress;
 import java.nio.ByteBuffer;
 import java.util.ArrayDeque;
 import java.util.Queue;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import org.jspecify.annotations.Nullable;
 
@@ -35,6 +40,9 @@ import org.jspecify.annotations.Nullable;
 public abstract class NetConnectionChannel extends AbstractChannel {
 
     private static final ChannelMetadata METADATA = new ChannelMetadata(false);
+    /** The connection opened (an {@link #inbox} entry). */
+    private static final Object CONNECTED = new Object();
+
     private static final AtomicLong NEXT_ID = new AtomicLong();
 
     private enum State {
@@ -47,13 +55,29 @@ public abstract class NetConnectionChannel extends AbstractChannel {
     private final ChannelConfig config = new DefaultChannelConfig(this);
     /** Bytes that arrived while the pipeline wasn't reading (auto-read off). Event loop only. */
     private final Queue<ByteBuf> unread = new ArrayDeque<>();
+    /**
+     * What the platform reported, in order, for the event loop to take in one task: a {@link ByteBuf},
+     * {@link #CONNECTED} or a {@link Closed}. The browser hands over a frame's messages at once, and a
+     * task each cost a wake-up of the loop and a read-complete through the pipeline per message.
+     */
+    private final Queue<Object> inbox = new ConcurrentLinkedQueue<>();
+    /** Whether a task to drain {@link #inbox} is queued on the event loop and hasn't started yet. */
+    private final AtomicBoolean drainQueued = new AtomicBoolean();
 
     private volatile State state = State.OPEN;
     private volatile @Nullable NetConnection connection;
     private volatile @Nullable InetSocketAddress remoteAddress;
     private @Nullable ChannelPromise connectPromise;
+    /**
+     * Gives up on a connect that neither opens nor fails ({@code CONNECT_TIMEOUT_MILLIS}, 30 s by
+     * default, as Netty's socket channels do): a server behind a firewall that drops packets would
+     * otherwise leave "Connecting to the server" up for as long as the browser waits. Event loop only.
+     */
+    private @Nullable ScheduledFuture<?> connectTimeout;
     /** Whether the pipeline asked for data (Netty's read()); event loop only. */
     private boolean readRequested;
+    /** How this connection went, from its connect on; written on the event loop. */
+    private volatile @Nullable ConnectionReport report;
 
     // The config only keeps a reference to the channel; it reads nothing from it while constructed.
     @SuppressWarnings("this-escape")
@@ -89,6 +113,11 @@ public abstract class NetConnectionChannel extends AbstractChannel {
     @Override
     protected ChannelId newId() {
         return new ConnectionId(NEXT_ID.incrementAndGet());
+    }
+
+    /** How this connection went (for the disconnect screen); null before it starts connecting. */
+    public @Nullable ConnectionReport report() {
+        return this.report;
     }
 
     @Override
@@ -141,8 +170,36 @@ public abstract class NetConnectionChannel extends AbstractChannel {
         this.doClose();
     }
 
+    /** The connect took too long: fails it and closes the connection still opening. Event loop only. */
+    private void onConnectTimeout(final ChannelPromise promise, final int millis) {
+        this.connectTimeout = null;
+        // A channel connects once: if this connect is still pending, the promise is this one.
+        if (this.connectPromise == null || this.state != State.CONNECTING) {
+            return;
+        }
+        this.connectPromise = null;
+        promise.tryFailure(new ConnectTimeoutException(
+                "Connection timed out after " + (millis / 1000) + " seconds: " + this.remoteAddress));
+        if (this.isOpen()) {
+            this.unsafe().close(this.unsafe().voidPromise());
+        }
+    }
+
+    private void cancelConnectTimeout() {
+        ScheduledFuture<?> timeout = this.connectTimeout;
+        this.connectTimeout = null;
+        if (timeout != null) {
+            timeout.cancel(false);
+        }
+    }
+
     @Override
     protected void doClose() {
+        this.cancelConnectTimeout();
+        ConnectionReport stats = this.report;
+        if (stats != null) {
+            stats.closing(System.nanoTime());
+        }
         this.state = State.CLOSED;
         NetConnection current = this.connection;
         if (current != null) {
@@ -177,6 +234,10 @@ public abstract class NetConnectionChannel extends AbstractChannel {
                 ByteBuffer copy = ByteBuffer.allocate(buffer.readableBytes());
                 buffer.getBytes(buffer.readerIndex(), copy);
                 copy.flip();
+                ConnectionReport stats = this.report;
+                if (stats != null) {
+                    stats.sent(System.nanoTime(), copy.remaining());
+                }
                 current.send(copy);
                 outbound.remove();
             } else {
@@ -221,7 +282,20 @@ public abstract class NetConnectionChannel extends AbstractChannel {
             NetConnectionChannel.this.state = State.CONNECTING;
             NetConnectionChannel.this.remoteAddress = address;
             NetConnectionChannel.this.connectPromise = promise;
-            NetConnectionChannel.this.connection = NetConnectionChannel.this.open(address, new EventLoopListener());
+            ConnectionReport stats = new ConnectionReport(address);
+            NetConnectionChannel.this.report = stats;
+            int millis = NetConnectionChannel.this.config.getConnectTimeoutMillis();
+            if (millis > 0) {
+                NetConnectionChannel.this.connectTimeout = NetConnectionChannel.this
+                        .eventLoop()
+                        .schedule(
+                                () -> NetConnectionChannel.this.onConnectTimeout(promise, millis),
+                                millis,
+                                TimeUnit.MILLISECONDS);
+            }
+            NetConnection opened = NetConnectionChannel.this.open(address, new EventLoopListener());
+            stats.opening(opened);
+            NetConnectionChannel.this.connection = opened;
         }
     }
 
@@ -254,33 +328,77 @@ public abstract class NetConnectionChannel extends AbstractChannel {
         }
     }
 
-    /** Moves each platform callback onto the channel's event loop, where Netty expects it. */
+    /** Moves the platform's callbacks onto the channel's event loop, where Netty expects them. */
     private final class EventLoopListener implements NetConnection.Listener {
 
         @Override
         public void connected() {
-            NetConnectionChannel.this.eventLoop().execute(NetConnectionChannel.this::onConnected);
+            NetConnectionChannel.this.post(CONNECTED);
         }
 
         @Override
         public void received(final ByteBuffer data) {
-            ByteBuf buffer = Unpooled.wrappedBuffer(data);
-            NetConnectionChannel.this.eventLoop().execute(() -> NetConnectionChannel.this.onReceived(buffer));
+            NetConnectionChannel.this.post(Unpooled.wrappedBuffer(data));
         }
 
         @Override
         public void closed(final @Nullable Throwable cause) {
-            NetConnectionChannel.this.eventLoop().execute(() -> NetConnectionChannel.this.onClosed(cause));
+            NetConnectionChannel.this.post(new Closed(cause));
+        }
+    }
+
+    /** How the connection closed (an {@link #inbox} entry). */
+    private record Closed(@Nullable Throwable cause) {}
+
+    /** Queues a platform event; the first since the last drain asks the event loop for one. Any thread. */
+    private void post(final Object event) {
+        this.inbox.add(event);
+        if (this.drainQueued.compareAndSet(false, true)) {
+            this.eventLoop().execute(this::drainInbox);
+        }
+    }
+
+    /**
+     * Takes in everything the platform reported, in order: reads go to the pipeline together, with
+     * one read-complete for each run of them. Event loop only.
+     */
+    private void drainInbox() {
+        // Cleared first: an event posted from now on either is taken below or queues another drain.
+        this.drainQueued.set(false);
+        boolean reading = false;
+        Object event;
+        while ((event = this.inbox.poll()) != null) {
+            if (event instanceof ByteBuf data) {
+                reading |= this.onReceived(data);
+                continue;
+            }
+            if (reading) {
+                this.deliverUnread();
+                reading = false;
+            }
+            if (event == CONNECTED) {
+                this.onConnected();
+            } else if (event instanceof Closed closed) {
+                this.onClosed(closed.cause());
+            }
+        }
+        if (reading) {
+            this.deliverUnread();
         }
     }
 
     private void onConnected() {
+        this.cancelConnectTimeout();
         ChannelPromise promise = this.connectPromise;
         this.connectPromise = null;
         if (this.state != State.CONNECTING || promise == null) {
             return;
         }
         this.state = State.ACTIVE;
+        ConnectionReport stats = this.report;
+        if (stats != null) {
+            stats.connected(System.nanoTime());
+        }
         if (promise.trySuccess()) {
             this.pipeline().fireChannelActive();
         } else {
@@ -289,19 +407,31 @@ public abstract class NetConnectionChannel extends AbstractChannel {
         }
     }
 
-    private void onReceived(final ByteBuf data) {
+    /** Holds the bytes for the pipeline; true if they're to be delivered (the channel is active). */
+    private boolean onReceived(final ByteBuf data) {
         if (this.state != State.ACTIVE) {
             data.release();
-            return;
+            return false;
+        }
+        ConnectionReport stats = this.report;
+        if (stats != null) {
+            stats.received(System.nanoTime(), data.readableBytes());
         }
         this.unread.add(data);
         if (this.config.isAutoRead()) {
             this.readRequested = true;
         }
-        this.deliverUnread();
+        return true;
     }
 
     private void onClosed(final @Nullable Throwable cause) {
+        this.cancelConnectTimeout();
+        ConnectionReport stats = this.report;
+        if (stats != null) {
+            // Before the pipeline hears of it: the game closes the channel in answer, which isn't
+            // this game closing it.
+            stats.closedRemotely(System.nanoTime(), cause);
+        }
         ChannelPromise promise = this.connectPromise;
         this.connectPromise = null;
         if (promise != null) {

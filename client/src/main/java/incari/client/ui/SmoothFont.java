@@ -5,7 +5,6 @@ import com.mojang.blaze3d.font.GlyphInfo;
 import com.mojang.blaze3d.font.GlyphProvider;
 import com.mojang.blaze3d.font.UnbakedGlyph;
 import com.mojang.blaze3d.platform.NativeImage;
-import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.logging.LogUtils;
 import com.mojang.renderpearl.api.textures.GpuTexture;
 import incari.platform.api.Platforms;
@@ -46,6 +45,13 @@ public final class SmoothFont implements GlyphProvider {
     /** Incari's own text font, the provider a theme's font replaces. */
     private static final Identifier MAIN = Identifier.fromNamespaceAndPath("incari", "red_hat_display.ttf");
 
+    /**
+     * The letters the main font lacks (Cyrillic, Greek, accented Latin): kept under every smooth
+     * theme font, so a player's language reads smooth with no setting. Off with the game's pixel
+     * font, whose own sheets draw them then.
+     */
+    private static final Identifier FALLBACK = Identifier.fromNamespaceAndPath("incari", "fallback.ttf");
+
     /** The theme's font: its file in Incari's pack, or null for the game's own pixel font. */
     private static volatile @Nullable String chosenFile = "red_hat_display.ttf";
 
@@ -67,6 +73,9 @@ public final class SmoothFont implements GlyphProvider {
     private final float shiftY;
     private IntSet codepoints;
     private final boolean main;
+    /** The fallback's letters, kept while the pixel font turns it off. Null for other fonts. */
+    private final @Nullable IntSet fallbackCodepoints;
+
     private final CodepointMap<UnbakedGlyph> glyphs = new CodepointMap<>(UnbakedGlyph[]::new, UnbakedGlyph[][]::new);
 
     private float oversample;
@@ -81,7 +90,8 @@ public final class SmoothFont implements GlyphProvider {
             float shiftY,
             IntSet codepoints,
             @Nullable FontFace face,
-            boolean main) {
+            boolean main,
+            @Nullable IntSet fallbackCodepoints) {
         this.data = data;
         this.name = name;
         this.size = size;
@@ -90,6 +100,7 @@ public final class SmoothFont implements GlyphProvider {
         this.codepoints = codepoints;
         this.face = face;
         this.main = main;
+        this.fallbackCodepoints = fallbackCodepoints;
         this.oversample = guiScale;
     }
 
@@ -117,12 +128,14 @@ public final class SmoothFont implements GlyphProvider {
         }
         IntSet codepoints = FontCmap.codepoints(data);
         skip.codePoints().forEach(codepoints::remove);
-        if (main && file == null) {
+        boolean fallback = location.equals(FALLBACK);
+        IntSet fallbackCodepoints = fallback ? new it.unimi.dsi.fastutil.ints.IntOpenHashSet(codepoints) : null;
+        if ((main || fallback) && file == null) {
             // The game's pixel font chosen: this provider answers nothing, and the game's own,
             // under Incari's in the font's stack, draws every glyph.
             codepoints.clear();
         }
-        SmoothFont font = new SmoothFont(data, name, size, shiftX, shiftY, codepoints, face, main);
+        SmoothFont font = new SmoothFont(data, name, size, shiftX, shiftY, codepoints, face, main, fallbackCodepoints);
         font.scale = scale;
         synchronized (LOADED) {
             LOADED.add(font);
@@ -189,6 +202,9 @@ public final class SmoothFont implements GlyphProvider {
                         if (font.main) {
                             font.swap(loadedData, loadedName, loadedFace, loadedCodepoints, scale);
                             any = true;
+                        } else if (font.fallbackCodepoints != null) {
+                            font.fallbackOn(file != null);
+                            any = true;
                         }
                     }
                 }
@@ -200,6 +216,30 @@ public final class SmoothFont implements GlyphProvider {
                 LOGGER.info("Text font: {}", file == null ? "the game's" : file);
             });
         });
+    }
+
+    /** Whether a smooth font draws {@code codepoint} now, rather than the game's pixel font (smoke test). */
+    public static boolean draws(int codepoint) {
+        synchronized (LOADED) {
+            for (SmoothFont font : LOADED) {
+                if (font.getSupportedGlyphs().contains(codepoint)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** The fallback on under a smooth font, off under the game's pixel font ({@link #useFont}). */
+    private synchronized void fallbackOn(boolean on) {
+        IntSet all = fallbackCodepoints;
+        if (closed || all == null) {
+            return;
+        }
+        codepoints = on
+                ? new it.unimi.dsi.fastutil.ints.IntOpenHashSet(all)
+                : new it.unimi.dsi.fastutil.ints.IntOpenHashSet();
+        glyphs.clear();
     }
 
     /** Puts a theme's font in this provider's place ({@link #useFont}); a null face for the game's. */
@@ -415,7 +455,7 @@ public final class SmoothFont implements GlyphProvider {
                     new NativeImage(NativeImage.Format.LUMINANCE, glyph.width(), glyph.height(), false)) {
                 // A view of the image's own memory: the coverage goes straight in, a byte a pixel.
                 image.getPixelBytes().put(0, glyph.coverage());
-                RenderSystem.getDevice().createCommandEncoder().writeToTexture(texture, image, 0, 0, x, y);
+                incari.client.render.ImageTexture.write(texture, image, x, y);
             }
         }
 

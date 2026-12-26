@@ -26,11 +26,21 @@ dependencies {
     compileOnly(libs.netty.buffer)
     compileOnly(libs.netty.transport)
     compileOnly(libs.netty.codec.base)
+    // Via's types, for the long-array type substituted (substitutes/com/viaversion).
+    compileOnly(libs.viaversion)
     // @JSBody, for the few figures only the page knows (memory/PageHeap).
     compileOnly(libs.teavm.jso)
     // The deflate engine under the Deflater substitute; TeaVM's own zip classes use it too.
     compileOnly(libs.jzlib)
+    // AES, RSA and SHA256withRSA behind Cipher, KeyFactory and Signature (security/, ADR 0070):
+    // Bouncy Castle's lightweight engines, which :net already ships in the build for sign-in's TLS.
+    implementation(libs.bcprov)
     testImplementation(libs.jzlib)
+    // Via's own long-array type, the substitute's reference (TLongArrayTypeTest).
+    testImplementation(libs.viaversion)
+    testImplementation(libs.netty.buffer)
+    testImplementation(libs.guava)
+    testImplementation(libs.bcprov)
     testImplementation(libs.slf4j.api)
 
     testImplementation(platform(libs.junit.bom))
