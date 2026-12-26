@@ -37,7 +37,7 @@ public final class OreBurst extends Module {
                 "Mines connected nearby blocks of the same ore type.",
                 Category.UTILITY);
 
-        toggleKey().set(Key.keyboard(71));
+        toggleKey().set(Key.keyboard(10));
 
         on(Events.BLOCK_CLICK, this::onBlockClick);
         on(Events.TICK, this::tick);
