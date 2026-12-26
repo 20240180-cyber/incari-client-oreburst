@@ -46,6 +46,8 @@ import net.minecraft.client.gui.components.toasts.SystemToast;
 import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.server.IntegratedServer;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.Holder;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
@@ -448,7 +450,33 @@ final class ModuleGame implements Game {
     public incari.framework.game.Blocks blocks() {
         return blocks;
     }
+    @Override
+    public boolean startDestroyBlock(int x, int y, int z) {
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft.level == null || minecraft.player == null || minecraft.gameMode == null) {
+            return false;
+        }
+        return minecraft.gameMode.startDestroyBlock(
+                new BlockPos(x, y, z), Direction.UP);
+    }
 
+    @Override
+    public boolean continueDestroyBlock(int x, int y, int z) {
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft.level == null || minecraft.player == null || minecraft.gameMode == null) {
+            return false;
+        }
+        return minecraft.gameMode.continueDestroyBlock(
+                new BlockPos(x, y, z), Direction.UP);
+    }
+
+    @Override
+    public void stopDestroyBlock() {
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft.gameMode != null) {
+            minecraft.gameMode.stopDestroyBlock();
+        }
+    }
     @Override
     public void chooseFile(
             String title,

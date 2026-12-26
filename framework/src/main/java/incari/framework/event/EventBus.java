@@ -199,6 +199,17 @@ public final class EventBus {
         return false;
     }
 
+    /** Fires {@link Events#BLOCK_CLICK}. */
+    public void fireBlockClick(BlockClick click) {
+        Object[] list = lists[Events.BLOCK_CLICK.index];
+        for (int i = 0; i < list.length; i += 2) {
+            try {
+                ((BlockClickListener) list[i + 1]).onBlockClick(click);
+            } catch (RuntimeException e) {
+                failures.failed(list[i], Events.BLOCK_CLICK, e);
+            }
+        }
+    }
     /** Fires {@link Events#ATTACK}. */
     public void fireAttack(double reach) {
         Object[] list = lists[Events.ATTACK.index];

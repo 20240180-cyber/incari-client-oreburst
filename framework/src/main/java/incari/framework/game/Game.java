@@ -452,7 +452,6 @@ public interface Game {
      * file's name and contents (game thread, screen closed), and isn't called on cancel.
      */
     void chooseFile(String title, String folder, List<String> extensions, BiConsumer<String, byte[]> chosen);
-
     /**
      * Saves {@code bytes} as {@code fileName} in the game directory's {@code folder}, where {@link
      * #chooseFile} finds it; in the browser it's downloaded too. A file already there is kept: the
@@ -481,4 +480,17 @@ public interface Game {
     default Replay replay() {
         return Replay.NONE;
     }
+
+    /** Starts a normal, server-authorized block-breaking action. */
+    default boolean startDestroyBlock(int x, int y, int z) {
+        return false;
+    }
+
+    /** Continues a normal block-breaking action. */
+    default boolean continueDestroyBlock(int x, int y, int z) {
+        return false;
+    }
+
+    /** Stops the current block-breaking action. */
+    default void stopDestroyBlock() {}
 }

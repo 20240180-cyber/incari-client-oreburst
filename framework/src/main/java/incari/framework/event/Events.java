@@ -107,7 +107,10 @@ public final class Events {
      */
     public static final Channel<ToolClickListener> TOOL_CLICK = new Channel<>(17, "tool-click");
 
-    static final int COUNT = 18;
+    /** When the player left-clicks a block. */
+    public static final Channel<BlockClickListener> BLOCK_CLICK = new Channel<>(18, "block-click");
+
+    static final int COUNT = 19;
 
     private Events() {}
 }
