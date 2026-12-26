@@ -1,13 +1,19 @@
 package incari.client.modules;
 
 import incari.framework.ModuleSystem;
+import incari.framework.event.BlockClick;
 import incari.framework.event.ClickListener;
 import incari.framework.event.Events;
 import incari.framework.event.MovementInput;
 import net.minecraft.client.KeyMapping;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.Options;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.player.Input;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.HitResult;
 import org.jspecify.annotations.Nullable;
@@ -30,8 +36,6 @@ public final class ModuleInput {
      * @return {@code keys} if no module changed anything, else a new input
      */
     public static Input adjust(Input keys, Options options) {
-        // The sprint and sneak keys' presses are taken every tick, listened to or not: the game
-        // never reads them, and a module turned on later must not see a backlog.
         int sneakPresses = drain(options.keyShift);
         int sprintPresses = drain(options.keySprint);
         ModuleSystem system = IncariModules.current();
@@ -71,14 +75,14 @@ public final class ModuleInput {
     }
 
     /**
-     * Hook ({@code MouseHandler.onButton}, a press over the world): the click event, with the
-     * game's button numbers (1 left, 2 middle, 3 right) turned into the framework's.
+     * Hook ({@code MouseHandler.onButton}, a press over the world).
      */
     public static void click(int button) {
         ModuleSystem system = IncariModules.current();
-        if (system == null || system.events().count(Events.CLICK) == 0) {
+        if (system == null) {
             return;
         }
+
         int framework =
                 switch (button) {
                     case 1 -> ClickListener.LEFT;
@@ -86,12 +90,32 @@ public final class ModuleInput {
                     case 3 -> ClickListener.RIGHT;
                     default -> button - 1;
                 };
-        system.events().fireClick(framework);
+
+        if (system.events().count(Events.CLICK) > 0) {
+            system.events().fireClick(framework);
+        }
+
+        if (button == 1 && system.events().count(Events.BLOCK_CLICK) > 0) {
+            Minecraft minecraft = Minecraft.getInstance();
+            if (minecraft.level != null
+                    && minecraft.hitResult instanceof BlockHitResult blockHit
+                    && blockHit.getType() == HitResult.Type.BLOCK) {
+                BlockPos pos = blockHit.getBlockPos();
+                BlockState state = minecraft.level.getBlockState(pos);
+                if (!state.isAir()) {
+                    system.events().fireBlockClick(
+                            new BlockClick(
+                                    pos.getX(),
+                                    pos.getY(),
+                                    pos.getZ(),
+                                    Block.getId(state)));
+                }
+            }
+        }
     }
 
     /**
-     * Hook ({@code Minecraft.startAttack}, a piercing weapon's stab): the server decides what a stab
-     * hits; the entity the crosshair is on counts as hit, as a plain attack's would.
+     * Hook ({@code Minecraft.startAttack}, a piercing weapon's stab).
      */
     public static void stabbed(LocalPlayer player, @Nullable HitResult hit) {
         if (hit != null && hit.getType() == HitResult.Type.ENTITY) {
@@ -100,12 +124,10 @@ public final class ModuleInput {
     }
 
     /**
-     * Hook ({@code Minecraft.startAttack}, an entity hit): the attack event, with how far from the
-     * player's eyes the crosshair met the target.
+     * Hook ({@code Minecraft.startAttack}, an entity hit).
      */
     public static void attacked(LocalPlayer player, HitResult hit) {
         if (hit instanceof EntityHitResult entityHit) {
-            // Kept for Hit & Kill Effects: where to show a hit, and whether it dies.
             ModuleEffects.attacked(entityHit.getEntity());
         }
         ModuleSystem system = IncariModules.current();
