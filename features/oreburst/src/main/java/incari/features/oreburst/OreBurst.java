@@ -151,7 +151,9 @@ public final class OreBurst extends Module {
     }
 
     private void clear() {
-        system().game().stopDestroyBlock();
+                if (current != null) {
+            system().game().stopDestroyBlock();
+        }
         targets.clear();
         visited.clear();
         current = null;
